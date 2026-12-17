@@ -337,6 +337,20 @@ pub async fn request_password_reset(
     ctx: RequestContext,
     Json(payload): Json<PasswordResetRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    let smtp_cfg = {
+        let guard = state.config.read().await;
+        guard.config.auth.smtp.clone()
+    };
+    let Some(smtp_cfg) = smtp_cfg else {
+        return Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "error": "password_reset_unavailable",
+                "message": "Password reset email is not configured. Contact your administrator."
+            })),
+        ));
+    };
+
     let token = state
         .user_store
         .issue_reset_token(&payload.username)
@@ -355,28 +369,19 @@ pub async fn request_password_reset(
         )
         .await;
 
-    let smtp_cfg = {
-        let guard = state.config.read().await;
-        guard.config.auth.smtp.clone()
-    };
-    if let Some(cfg) = smtp_cfg.as_ref() {
-        if let Err(err) = send_reset_email(cfg, &payload.username, &token).await {
-            tracing::warn!(
-                target: "auth",
-                error = %err,
-                user = %payload.username,
-                "failed to dispatch password reset email"
-            );
-            return Err(err);
-        }
+    if send_reset_email(&smtp_cfg, &payload.username, &token)
+        .await
+        .is_err()
+    {
+        tracing::warn!(target: "auth", "failed to dispatch password reset email");
+        return Err(AppError::Internal(
+            "password reset email could not be dispatched".into(),
+        ));
     }
 
     Ok((
         StatusCode::OK,
-        Json(match smtp_cfg {
-            Some(_) => serde_json::json!({ "status": "email_dispatched" }),
-            None => serde_json::json!({ "reset_token": token }),
-        }),
+        Json(serde_json::json!({ "status": "email_dispatched" })),
     ))
 }
 
@@ -552,5 +557,46 @@ mod tests {
         assert_eq!(entry.result, "success");
         assert_eq!(entry.correlation_id.as_deref(), Some("fixture-request"));
         assert_eq!(entry.details, serde_json::json!({}));
+    }
+
+    #[tokio::test]
+    async fn password_reset_without_mail_is_unavailable_without_issuance() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = AppConfig::default();
+        config.database.path = Some(dir.path().join("reset.json").display().to_string());
+        config.database.enable_audit_log = true;
+        config.auth.smtp = None;
+        let state = AppState::new(config).await;
+        let response = request_password_reset(
+            State(state.clone()),
+            RequestContext {
+                correlation_id: None,
+                ip: None,
+                user_agent: None,
+            },
+            Json(PasswordResetRequest {
+                username: "fixture-user@example.invalid".into(),
+            }),
+        )
+        .await
+        .unwrap()
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let response_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            response_json.get("error").and_then(serde_json::Value::as_str),
+            Some("password_reset_unavailable")
+        );
+        assert!(response_json.get("reset_token").is_none());
+        assert!(state
+            .audit
+            .list_audit()
+            .await
+            .iter()
+            .all(|entry| entry.action != "auth.password_reset_request"));
     }
 }
