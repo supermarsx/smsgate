@@ -274,7 +274,7 @@ pub async fn logout(
             "auth.logout".into(),
             None,
             "success".into(),
-            serde_json::json!({ "session": payload.session_token }),
+            serde_json::json!({}),
             ctx.correlation_id.clone(),
             ctx.ip.clone(),
             ctx.user_agent.clone(),
@@ -495,4 +495,62 @@ async fn send_reset_email(
         .await
         .map_err(|err| AppError::Internal(format!("failed to send reset email: {err}")))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{auth::Role, config::AppConfig};
+
+    #[tokio::test]
+    async fn logout_revokes_session_and_records_outcome_without_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = AppConfig::default();
+        config.database.path = Some(dir.path().join("logout.json").display().to_string());
+        config.database.enable_audit_log = true;
+        let state = AppState::new(config).await;
+        let session = state.session_store.create_session(Principal::User {
+            id: "fixture-user".into(),
+            role: Role {
+                name: "fixture".into(),
+                precedence: 1,
+                permissions: vec![],
+            },
+        });
+
+        let response = logout(
+            State(state.clone()),
+            RequestContext {
+                correlation_id: Some("fixture-request".into()),
+                ip: None,
+                user_agent: None,
+            },
+            Json(LogoutRequest {
+                session_token: session.token.clone(),
+            }),
+        )
+        .await
+        .unwrap()
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(state.session_store.validate(&session.token).is_none());
+        let entry = state
+            .audit
+            .list_audit()
+            .await
+            .into_iter()
+            .find(|entry| entry.action == "auth.logout")
+            .expect("logout outcome missing from disposable audit store");
+        assert!(
+            !serde_json::to_string(&entry)
+                .unwrap()
+                .contains(session.token.as_str()),
+            "logout audit entry must not contain the session credential"
+        );
+        assert_eq!(entry.actor, "user:fixture-user");
+        assert_eq!(entry.result, "success");
+        assert_eq!(entry.correlation_id.as_deref(), Some("fixture-request"));
+        assert_eq!(entry.details, serde_json::json!({}));
+    }
 }
