@@ -507,6 +507,27 @@ mod tests {
     use super::*;
     use crate::{auth::Role, config::AppConfig};
 
+    async fn wait_for_test_audit(state: &AppState, action: &str) {
+        use std::time::Duration;
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if state
+                    .audit
+                    .list_audit()
+                    .await
+                    .iter()
+                    .any(|entry| entry.action == action)
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("disposable audit worker did not record the expected action");
+    }
+
     #[tokio::test]
     async fn logout_revokes_session_and_records_outcome_without_credential() {
         let dir = tempfile::tempdir().unwrap();
@@ -540,6 +561,7 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         assert!(state.session_store.validate(&session.token).is_none());
+        wait_for_test_audit(&state, "auth.logout").await;
         let entry = state
             .audit
             .list_audit()
@@ -592,6 +614,22 @@ mod tests {
             Some("password_reset_unavailable")
         );
         assert!(response_json.get("reset_token").is_none());
+        // Observe an audit marker queued after the request so the absence
+        // check cannot race the asynchronous audit worker.
+        state
+            .audit
+            .log_action(
+                "fixture".into(),
+                "fixture.barrier".into(),
+                None,
+                "observed".into(),
+                serde_json::json!({}),
+                None,
+                None,
+                None,
+            )
+            .await;
+        wait_for_test_audit(&state, "fixture.barrier").await;
         assert!(state
             .audit
             .list_audit()
