@@ -18,8 +18,8 @@ use crate::{
         user::{authenticate_user, bearer_token},
         AuthContext,
     },
-    routes::events::require_events_read,
     presence::PresenceEntry,
+    routes::events::require_events_read,
     state::AppState,
     ws_types::{ClientMessage, ConfigUpdate, PageDirection, PagePayload, ServerMessage},
 };
@@ -101,10 +101,16 @@ async fn handle_socket(
     if send_welcome(&mut socket, &lease).await.is_err() {
         return;
     }
-    if send_config_snapshot(&mut socket, &state, &lease).await.is_err() {
+    if send_config_snapshot(&mut socket, &state, &lease)
+        .await
+        .is_err()
+    {
         return;
     }
-    if send_degraded_notice(&mut socket, &state, &lease).await.is_err() {
+    if send_degraded_notice(&mut socket, &state, &lease)
+        .await
+        .is_err()
+    {
         return;
     }
     if send_snapshot(&mut socket, &state, snapshot_limit, &lease)
@@ -199,7 +205,12 @@ async fn send_config_snapshot(
     lease: &ReadLease<'_>,
 ) -> Result<(), ()> {
     let snapshot = config_update(state).await;
-    send_json(socket, &ServerMessage::ConfigSnapshot { config: snapshot }, lease).await
+    send_json(
+        socket,
+        &ServerMessage::ConfigSnapshot { config: snapshot },
+        lease,
+    )
+    .await
 }
 
 async fn send_degraded_notice(
@@ -236,13 +247,26 @@ async fn handle_client_message(
             Ok(ClientMessage::Ping) => send_json(socket, &ServerMessage::Pong, lease).await?,
             Ok(ClientMessage::ConfigRefresh) => {
                 let snapshot = config_update(state).await;
-                send_json(socket, &ServerMessage::ConfigSnapshot { config: snapshot }, lease).await?;
+                send_json(
+                    socket,
+                    &ServerMessage::ConfigSnapshot { config: snapshot },
+                    lease,
+                )
+                .await?;
             }
             Ok(ClientMessage::Subscribe { .. }) => {
                 // No-op for now; subscriptions will be enforced when number scoping is added.
             }
             Ok(ClientMessage::PageBefore { anchor_id, limit }) => {
-                send_page(socket, state, PageDirection::Before, anchor_id, limit, lease).await?;
+                send_page(
+                    socket,
+                    state,
+                    PageDirection::Before,
+                    anchor_id,
+                    limit,
+                    lease,
+                )
+                .await?;
             }
             Ok(ClientMessage::PageAfter { anchor_id, limit }) => {
                 send_page(socket, state, PageDirection::After, anchor_id, limit, lease).await?;
