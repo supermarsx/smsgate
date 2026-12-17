@@ -1,3 +1,5 @@
+mod support;
+
 use axum::{
     body,
     body::Body,
@@ -44,6 +46,7 @@ async fn device_disable_and_enable_controls_ingest() {
     config.database.path = Some(dir.path().join("events.json").display().to_string());
     let mut state = AppState::new(config).await;
     state.device_auth = DeviceAuthStore::default().with_token("dev-1", "t0k3n");
+    let admin = support::admin_bearer(&state, "admin-1").await;
     let app = app_with_state(state.clone());
 
     // Disable device.
@@ -54,8 +57,7 @@ async fn device_disable_and_enable_controls_ingest() {
                 .uri("/api/v1/devices/dev-1/disable")
                 .method("POST")
                 .header("content-type", "application/json")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::from(json!({"reason": "rotated"}).to_string()))
                 .unwrap(),
         )
@@ -97,8 +99,7 @@ async fn device_disable_and_enable_controls_ingest() {
             Request::builder()
                 .uri("/api/v1/devices/dev-1/enable")
                 .method("POST")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -131,8 +132,7 @@ async fn device_disable_and_enable_controls_ingest() {
                 .uri("/api/v1/devices/dev-1/rename")
                 .method("POST")
                 .header("content-type", "application/json")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::from(json!({"name": "relay-one"}).to_string()))
                 .unwrap(),
         )
@@ -146,8 +146,7 @@ async fn device_disable_and_enable_controls_ingest() {
             Request::builder()
                 .uri("/api/v1/devices")
                 .method("GET")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -171,8 +170,7 @@ async fn device_disable_and_enable_controls_ingest() {
             Request::builder()
                 .uri("/api/v1/devices/dev-1/diagnostics")
                 .method("GET")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )

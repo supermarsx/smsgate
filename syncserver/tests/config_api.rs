@@ -1,3 +1,5 @@
+mod support;
+
 use axum::{
     body,
     body::Body,
@@ -27,14 +29,14 @@ async fn returns_config_snapshot() {
     ];
     config.ingest.max_batch = 42;
     let state = AppState::new(config).await;
+    let admin = support::admin_bearer(&state, "user-1").await;
     let app = app_with_state(state);
 
     let res = app
         .oneshot(
             Request::builder()
                 .uri("/api/v1/config")
-                .header("x-user-id", "user-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -57,6 +59,7 @@ async fn patch_updates_config_and_persists() {
     std::env::set_var("SYNC_CONFIG_PATH", path.to_string_lossy().to_string());
 
     let state = AppState::new(AppConfig::default()).await;
+    let admin = support::admin_bearer(&state, "admin-1").await;
     let app = app_with_state(state.clone());
 
     let patch_body = json!({ "ingest": { "max_batch": 5 } });
@@ -67,8 +70,7 @@ async fn patch_updates_config_and_persists() {
                 .uri("/api/v1/config")
                 .method("PATCH")
                 .header("content-type", "application/json")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::from(patch_body.to_string()))
                 .unwrap(),
         )

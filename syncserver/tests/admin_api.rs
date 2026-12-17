@@ -1,3 +1,5 @@
+mod support;
+
 use axum::{
     body,
     body::Body,
@@ -12,10 +14,11 @@ use syncserver::{
 };
 use tower::ServiceExt;
 
-fn admin_headers(builder: axum::http::request::Builder) -> axum::http::request::Builder {
-    builder
-        .header("x-user-id", "admin-tester")
-        .header("x-user-role", "admin")
+fn admin_headers(
+    bearer: &str,
+    builder: axum::http::request::Builder,
+) -> axum::http::request::Builder {
+    builder.header("authorization", bearer)
 }
 
 #[tokio::test]
@@ -23,6 +26,7 @@ async fn admin_user_crud_and_force_logout() {
     let mut cfg = AppConfig::default();
     cfg.auth.modes = vec![AuthMode::SimpleSignin];
     let state = AppState::new(cfg).await;
+    let admin = support::admin_bearer(&state, "admin-tester").await;
     let app = routes::router(state.clone());
 
     let create_payload = json!({
@@ -35,6 +39,7 @@ async fn admin_user_crud_and_force_logout() {
         .clone()
         .oneshot(
             admin_headers(
+                &admin,
                 Request::builder()
                     .uri("/api/v1/admin/users")
                     .method("POST")
@@ -74,6 +79,7 @@ async fn admin_user_crud_and_force_logout() {
     let logout_res = routes::router(state.clone())
         .oneshot(
             admin_headers(
+                &admin,
                 Request::builder()
                     .uri(format!("/api/v1/admin/users/{}/force_logout", user_id))
                     .method("POST"),
@@ -109,6 +115,7 @@ async fn admin_number_assignments() {
         enabled: true,
     });
     let state = AppState::new(cfg).await;
+    let admin = support::admin_bearer(&state, "admin-tester").await;
     let app = routes::router(state.clone());
 
     let create_payload = json!({
@@ -121,6 +128,7 @@ async fn admin_number_assignments() {
         .clone()
         .oneshot(
             admin_headers(
+                &admin,
                 Request::builder()
                     .uri("/api/v1/admin/numbers")
                     .method("POST")
@@ -138,6 +146,7 @@ async fn admin_number_assignments() {
         .clone()
         .oneshot(
             admin_headers(
+                &admin,
                 Request::builder()
                     .uri("/api/v1/admin/numbers/+15551234567/assign")
                     .method("POST")
@@ -160,6 +169,7 @@ async fn admin_number_assignments() {
     let unassign_res = app
         .oneshot(
             admin_headers(
+                &admin,
                 Request::builder()
                     .uri("/api/v1/admin/numbers/+15551234567/unassign")
                     .method("POST")
@@ -187,6 +197,7 @@ async fn admin_number_assignments() {
 async fn admin_can_create_role_and_mapping() {
     let cfg = AppConfig::default();
     let state = AppState::new(cfg).await;
+    let admin = support::admin_bearer(&state, "admin-tester").await;
     let app = routes::router(state.clone());
 
     let role_payload = json!({
@@ -198,6 +209,7 @@ async fn admin_can_create_role_and_mapping() {
         .clone()
         .oneshot(
             admin_headers(
+                &admin,
                 Request::builder()
                     .uri("/api/v1/admin/roles")
                     .method("POST")
@@ -218,6 +230,7 @@ async fn admin_can_create_role_and_mapping() {
     let mapping_res = app
         .oneshot(
             admin_headers(
+                &admin,
                 Request::builder()
                     .uri("/api/v1/admin/rbac/groups")
                     .method("PUT")
