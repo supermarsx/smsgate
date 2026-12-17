@@ -1,0 +1,25 @@
+name: SMSGate credential boundaries
+on:
+  push:
+    branches: [diagnostics/reset-secret-ci]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  defensive-fixtures:
+    name: Synthetic reset and logout tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Run only disposable synthetic auth regressions
+        working-directory: syncserver
+        run: cargo +1.100.1 test --locked --lib routes::auth::tests -- --test-threads=1
