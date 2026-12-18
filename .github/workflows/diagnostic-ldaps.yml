@@ -1,0 +1,39 @@
+name: Staged directory-login checks
+
+on:
+  push:
+    branches: [diagnostics/ldaps-verified-identity-ui]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  RUSTFLAGS: "-Cdebuginfo=0"
+
+jobs:
+  syncserver:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: syncserver
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.92.0"
+      - run: cargo test --locked --lib
+      - run: cargo test --locked --test config_loader
+
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: smsgate2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --ignore-scripts
+      - run: npm run test -- tests/auth.test.ts
