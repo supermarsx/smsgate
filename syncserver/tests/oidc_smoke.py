@@ -24,6 +24,7 @@ def post(base, path, body=None):
         return e.code,e.headers,json.load(e)
 
 def run(binary):
+    binary = str(Path(binary).resolve(strict=True))
     with tempfile.TemporaryDirectory() as work:
         work=Path(work)
         ca, ca_key, csr, key, cert, sigkey = (work/p for p in ("ca.pem","ca.key","server.csr","server.key","server.pem","signing.key"))

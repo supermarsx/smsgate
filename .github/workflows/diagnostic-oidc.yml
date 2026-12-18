@@ -23,6 +23,7 @@ jobs:
         with:
           toolchain: "1.92.0"
       - run: cargo test --locked --lib --test config_loader
+      - run: cargo build --locked --bin syncserver
       - run: python3 tests/oidc_smoke.py target/debug/syncserver
 
   dashboard:
