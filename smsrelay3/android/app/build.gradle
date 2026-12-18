@@ -1,6 +1,6 @@
 plugins {
     id "com.android.application"
-    id "com.android.legacy-kapt" version "9.5.3"
+    id "com.google.devtools.ksp" version "2.3.16"
     id "org.jlleitschuh.gradle.ktlint" version "15.0.1"
 }
 
@@ -122,7 +122,7 @@ dependencies {
     implementation "androidx.security:security-crypto:1.1.0"
     implementation "androidx.room:room-runtime:2.8.5"
     implementation "androidx.room:room-ktx:2.8.5"
-    kapt "androidx.room:room-compiler:2.8.5"
+    ksp "androidx.room:room-compiler:2.8.5"
     implementation "com.google.android.material:material:1.14.0"
     implementation "com.squareup.okhttp3:okhttp:5.5.1"
     implementation "androidx.camera:camera-core:1.7.0"
