@@ -66,3 +66,15 @@ jobs:
             echo "Expected unsigned device archive" >&2
             exit 1
           fi
+  signing-template-check:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          bash -n ios-dashboard/private-signing/scripts/export-ios-adhoc.sh
+          python3 ios-dashboard/private-signing/test-preflight.py
+          xcodebuild -help > "$RUNNER_TEMP/xcode-help" 2>&1
+          grep -q release-testing "$RUNNER_TEMP/xcode-help"
