@@ -1,0 +1,42 @@
+name: iOS dashboard simulator preview
+on:
+  push:
+    branches: [diagnostics/ios-dashboard-preview]
+    paths: ["ios-dashboard/**", ".github/workflows/ios-dashboard-preview.yml"]
+  pull_request:
+    paths: ["ios-dashboard/**", ".github/workflows/ios-dashboard-preview.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios-dashboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test
+      - name: Build unsigned iOS simulator app
+        run: |
+          xcodebuild -project SMSGateDashboard.xcodeproj -scheme SMSGateDashboard \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/smsgate-ios" CODE_SIGNING_ALLOWED=NO build
+      - name: Install and launch the app on an iPhone simulator
+        run: |
+          device="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(v["udid"] for k,ds in d.items() if "iOS" in k for v in ds if v["name"].startswith("iPhone")))')"
+          app="$RUNNER_TEMP/smsgate-ios/Build/Products/Debug-iphonesimulator/SMSGateDashboard.app"
+          test -d "$app"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" com.supermarsx.smsgate.dashboard
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/smsgate-ios-simulator-app.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smsgate-ios-simulator-preview
+          path: ${{ runner.temp }}/smsgate-ios-simulator-app.zip
+          if-no-files-found: error
