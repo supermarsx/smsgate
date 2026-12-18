@@ -26,7 +26,7 @@ dump_failure() {
     docker logs --tail 35 "$p-$s" 2>&1 || :
   done
 }
-trap dump_failure ERR
+trap 'echo "Rehearsal failed at script line $LINENO"; dump_failure' ERR
 export LC_ALL=C
 wait_for() {
   for i in $(seq 1 50); do
@@ -36,7 +36,7 @@ wait_for() {
   return 1
 }
 for image in "$oldpg" "$newpg" "$oldredis" "$newredis"; do
-  docker buildx imagetools inspect "$image" | awk '/^Digest:/{print "REGISTRY_INDEX", $2; exit}'
+  docker buildx imagetools inspect "$image" | awk -v ref="$image" '/^Digest:/ && !printed {print "REGISTRY_INDEX", ref, $2; printed=1} END {if(!printed) exit 1}'
   docker pull "$image"
   docker image inspect --format 'PULLED {{index .RepoDigests 0}} {{.Os}}/{{.Architecture}} {{json .Config.Volumes}}' "$image"
 done
@@ -107,7 +107,6 @@ docker run -d --name "$p-refusal" --network none "${db_config[@]}" \
   -v "$p-refusal:/var/lib/postgresql/data" "$newpg" >/dev/null
 code="$(timeout 20 docker wait "$p-refusal")"
 test "$code" -ne 0
-docker logs "$p-refusal" 2>&1 > "$art/refusal.log" || :
 docker logs "$p-refusal" 2>&1 | grep -Ei 'unused mount/volume|incompatible|old PostgreSQL|older.*database|there appears to be PostgreSQL data'
 docker run -d --name "$p-pgnew" --network "$p" "${db_config[@]}" \
   -v "$p-pgnew:/var/lib/postgresql" "$newpg" >/dev/null
