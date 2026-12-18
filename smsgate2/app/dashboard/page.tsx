@@ -62,8 +62,7 @@ export default function DashboardPage() {
 
   const orderedEvents = useMemo(() => {
     const filtered = filterNumber === "__all__" ? events : events.filter((ev) => ev.number === filterNumber);
-    const cutoff =
-      now && timeRange !== "all" ? now - (timeRange === "1h" ? 1 : 24) * 60 * 60 * 1000 : null;
+    const cutoff = now && timeRange !== "all" ? now - (timeRange === "1h" ? 1 : 24) * 60 * 60 * 1000 : null;
     const timeFiltered = cutoff ? filtered.filter((ev) => Date.parse(ev.createdAt) >= cutoff) : filtered;
     return timeFiltered.slice().sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
   }, [events, filterNumber, now, timeRange]);
