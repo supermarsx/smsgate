@@ -94,12 +94,21 @@ jobs:
         working-directory: smsrelay3/android
         run: ./gradlew :app:testDebugUnitTest
       - name: Verify the outbox recovery fixture ran
+        if: ${{ always() }}
         working-directory: smsrelay3/android
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
           report = "app/build/test-results/testDebugUnitTest/TEST-com.smsrelay3.sync.OutboxRecoveryTest.xml"
           suite = ET.parse(report).getroot()
+          from pathlib import Path
+          for result_file in Path(report).parent.glob("TEST-*.xml"):
+              for failure in ET.parse(result_file).getroot().iter("failure"):
+                  stack = failure.text or ""
+                  if "429" in stack or "Too Many Requests" in stack:
+                      print(f"{result_file.name}: dependency request rate-limited (HTTP 429)")
+                  elif "HttpURLConnection" in stack:
+                      print(f"{result_file.name}: HTTP dependency request failed (no 429 in trace)")
           tests = suite.findall("testcase")
           assert len(tests) == 1, len(tests)
           for result in ("failures", "errors", "skipped"):
