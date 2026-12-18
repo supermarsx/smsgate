@@ -14,7 +14,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37"'
+      - name: Install Android 16 QPR2 SDK
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --list --channel=0 > "$RUNNER_TEMP/smsgate-sdk-packages.txt"
+          grep 'platforms;android-3[567]' "$RUNNER_TEMP/smsgate-sdk-packages.txt"
+          "$sdkmanager" "platforms;android-36.1"
       - name: Compile Android, lint, test and package unsigned debug APK
         run: bash ./gradlew --no-daemon :app:compileDebugSources :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
       - name: Verify Kotlin formatting
