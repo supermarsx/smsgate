@@ -1,8 +1,8 @@
 //! Simple user store for local credentials and TOTP secrets.
 
 use argon2::{
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Argon2,
-    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use axum::extract::FromRef;
 use chrono::{DateTime, Utc};
