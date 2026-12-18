@@ -1,0 +1,48 @@
+name: SMSGate opt-in Compose rehearsal
+on:
+  push:
+    branches: [diagnostics/smsgate-compose-opt-in]
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate and boot the exact opt-in Compose file
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          work="$(mktemp -d)"
+          export SMSGATE_NEW_PROJECT="smsgate-optin-fixture-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          export SMSGATE_NEW_POSTGRES_USER=fixture SMSGATE_NEW_POSTGRES_DB=fixture
+          if docker compose -f compose.latest-backends.yml config > "$work/missing.log" 2>&1; then
+            echo "Missing credential was not rejected" >&2
+            exit 1
+          fi
+          grep -F 'SMSGATE_NEW_POSTGRES_PASSWORD' "$work/missing.log"
+          export SMSGATE_NEW_POSTGRES_PASSWORD=fixture-only-password
+          c=(docker compose -f compose.latest-backends.yml)
+          trap '"${c[@]}" down -v --remove-orphans; rm -rf "$work"' EXIT
+          "${c[@]}" config --format json > "$work/config.json"
+          jq -e --arg p "$SMSGATE_NEW_PROJECT" '
+            .name == $p and .networks.default.internal == true and
+            .volumes["pg19-fresh"].name == ($p + "_pg19-fresh") and
+            .volumes["redis8-fresh"].name == ($p + "_redis8-fresh") and
+            (.services.db.ports // [] | length) == 0 and
+            (.services.redis.ports // [] | length) == 0 and
+            (.services.db.volumes | any(.target == "/var/lib/postgresql" and .source == "pg19-fresh")) and
+            (.services.redis.volumes | any(.target == "/data" and .source == "redis8-fresh"))
+          ' "$work/config.json"
+          "${c[@]}" up -d --wait --wait-timeout 60
+          pg() { "${c[@]}" exec -T db psql -U fixture -d fixture -v ON_ERROR_STOP=1 -Atq -c "$1"; }
+          rr() { "${c[@]}" exec -T redis redis-cli --raw "$@"; }
+          pg "CREATE TABLE disposable_fixture AS SELECT 'fixture-only'::text AS value"
+          test "$(rr SET disposable-fixture fixture-only)" = OK
+          test "$(rr SAVE)" = OK
+          "${c[@]}" down
+          "${c[@]}" up -d --wait --wait-timeout 60
+          test "$(pg 'SELECT value FROM disposable_fixture')" = fixture-only
+          test "$(rr GET disposable-fixture)" = fixture-only
+          docker volume inspect "$SMSGATE_NEW_PROJECT"_pg19-fresh "$SMSGATE_NEW_PROJECT"_redis8-fresh --format '{{.Name}} {{index .Labels "com.docker.compose.project"}}'
