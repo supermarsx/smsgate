@@ -18,7 +18,7 @@ import type { Session } from "../lib/auth";
 
 // Mock config and smtp service dependencies
 vi.mock("../lib/config", () => ({
-  appConfig: { apiBaseUrl: "http://api" },
+  appConfig: { apiBaseUrl: "http://api/api/v1" },
   wsUrl: () => "ws://example/ws"
 }));
 
@@ -30,7 +30,7 @@ vi.mock("../lib/smtp-service", () => ({
 }));
 
 type FetchResponse = { ok: boolean; status: number; json: () => any; text: () => any };
-const mockFetch = vi.fn<[], Promise<FetchResponse>>();
+const mockFetch = vi.fn<[string, RequestInit?], Promise<FetchResponse>>();
 
 global.fetch = mockFetch as any;
 
@@ -126,10 +126,14 @@ describe("password reset and login flows", () => {
     const session: Session = {
       accessToken: "t",
       expiresAt: Date.now() + 1000,
-      user: { id: "1", name: "d", role: "admin", authMode: "domain_signin" }
+      user: { id: "1", name: "d", role: "manager", authMode: "domain_signin" }
     };
     mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ session }), text: async () => "" });
     const res = await loginDomain("u", "p");
+    const [url, options] = mockFetch.mock.calls.at(-1)!;
+    expect(String(url)).toMatch(/\/api\/v1\/auth\/domain_signin$/);
+    expect(String(url)).not.toContain("/api/v1/api/v1");
+    expect(JSON.parse(String(options?.body))).toEqual({ mode: "domain_signin", username: "u", password: "p" });
     expect(res.session).toEqual(session);
     expect(loadSession()).toEqual(session);
   });

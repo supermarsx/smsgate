@@ -11,7 +11,7 @@ use tracing;
 
 use crate::{
     auth::{domain::authenticate_domain, Principal},
-    config::AuthMode,
+    config::{AuthMode, UiAuthModes},
     error::AppError,
     routes::context::RequestContext,
     state::AppState,
@@ -49,6 +49,17 @@ pub struct LoginResponse {
 #[derive(Debug, Deserialize)]
 pub struct RefreshRequest {
     pub session_token: String,
+}
+
+/// GET /api/v1/config/public-auth-modes: no provider URLs or secrets.
+pub async fn available_modes(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let cfg = state.config.read().await;
+    let modes = &cfg.config.auth.modes;
+    Json(serde_json::json!({"authModes": UiAuthModes {
+        oauth: false,
+        simple_signin: modes.contains(&AuthMode::SimpleSignin),
+        domain_signin: modes.contains(&AuthMode::DomainSignin),
+    }}))
 }
 
 /// POST /api/v1/auth/login

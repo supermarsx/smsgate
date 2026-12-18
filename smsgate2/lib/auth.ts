@@ -161,9 +161,9 @@ export async function loginSimple(
   mfaCode?: string
 ): Promise<SignInResult & { requiresPasswordChange?: boolean; passwordChangeToken?: string }> {
   try {
-    const res = await apiFetch<any>("/api/v1/auth/simple_signin", {
+    const res = await apiFetch<any>("/auth/simple_signin", {
       method: "POST",
-      body: JSON.stringify({ username, password, totp_code: mfaCode || undefined })
+      body: JSON.stringify({ mode: "simple_signin", username, password, totp_code: mfaCode || undefined })
     });
     if (res.requiresPasswordChange) {
       return { requiresPasswordChange: true, passwordChangeToken: res.passwordChangeToken };
@@ -185,9 +185,9 @@ export async function loginDomain(
   password: string
 ): Promise<SignInResult & { requiresPasswordChange?: boolean; passwordChangeToken?: string }> {
   try {
-    const res = await apiFetch<any>("/api/v1/auth/domain_signin", {
+    const res = await apiFetch<any>("/auth/domain_signin", {
       method: "POST",
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ mode: "domain_signin", username, password })
     });
     if (res.requiresPasswordChange) {
       return { requiresPasswordChange: true, passwordChangeToken: res.passwordChangeToken };
@@ -206,7 +206,7 @@ export async function loginDomain(
  */
 export async function refreshSession(refreshToken: string): Promise<Session | null> {
   try {
-    const data = await apiFetch<any>("/api/v1/auth/refresh", {
+    const data = await apiFetch<any>("/auth/refresh", {
       method: "POST",
       body: JSON.stringify({ session_token: refreshToken })
     });
@@ -226,7 +226,7 @@ export async function refreshSession(refreshToken: string): Promise<Session | nu
 export async function logout(): Promise<void> {
   try {
     const session = loadSession();
-    await apiFetch<void>("/api/v1/auth/logout", {
+    await apiFetch<void>("/auth/logout", {
       method: "POST",
       body: JSON.stringify({ session_token: session?.accessToken })
     });
