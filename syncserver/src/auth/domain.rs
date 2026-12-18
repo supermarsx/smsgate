@@ -1,6 +1,10 @@
 //! LDAPS sign-in. Operator-provided settings never come from the HTTP request.
 
-use std::{env, sync::LazyLock, time::Duration};
+use std::{
+    env,
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use ldap3::{ldap_escape, LdapConnAsync, LdapConnSettings, Scope, SearchEntry, SearchOptions};
 use tokio::sync::Semaphore;
@@ -12,6 +16,23 @@ use crate::{
 
 const STEP_TIMEOUT: Duration = Duration::from_secs(5);
 static BINDS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(16));
+// Reqwest and LDAP may enable different providers on the same rustls version.
+// Pin this connection's provider; never change process-wide TLS for other clients.
+static TLS_CONFIG: LazyLock<Option<Arc<rustls::ClientConfig>>> = LazyLock::new(|| {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    if roots.is_empty() {
+        return None;
+    }
+    let builder = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .ok()?;
+    Some(Arc::new(
+        builder.with_root_certificates(roots).with_no_client_auth(),
+    ))
+});
 
 struct Directory {
     url: reqwest::Url,
@@ -118,7 +139,9 @@ pub async fn authenticate_domain(username: &str, password: &str) -> Result<Princ
     }
     let cfg = Directory::from_env()?;
     let _permit = BINDS.try_acquire().map_err(|_| unavailable())?;
-    let settings = LdapConnSettings::new().set_conn_timeout(STEP_TIMEOUT);
+    let settings = LdapConnSettings::new()
+        .set_conn_timeout(STEP_TIMEOUT)
+        .set_config(TLS_CONFIG.as_ref().cloned().ok_or_else(unavailable)?);
     let (conn, mut ldap) = LdapConnAsync::with_settings(settings, cfg.url.as_str())
         .await
         .map_err(|_| unavailable())?;
