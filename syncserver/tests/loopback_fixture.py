@@ -47,7 +47,7 @@ async def read_kind(ws, typ):
             if msg['type']==typ:
                 return msg.get('payload', {})
 
-async def measure(base,wbase,secret):
+async def measure(base,wbase,secret,run_redis_overlap=False):
     app_call=lambda path,**kw:request(base,path,**kw)
     def login(user):
         return app_call('/api/v1/auth/login',body={
@@ -97,6 +97,21 @@ async def measure(base,wbase,secret):
         await read_kind(ws,'WELCOME')
         snap=await read_kind(ws,'SNAPSHOT')
         assert sum(x['id']==event(63)['id'] and x['state']=='claimed' for x in snap['events'])==1
+        if run_redis_overlap:
+            # One ordinary claim while twelve distinct synthetic messages arrive.
+            extra = [event(i) for i in range(64, 76)]
+            claimed = event(62)['id']
+            async with asyncio.timeout(10):
+                results = await asyncio.gather(
+                    asyncio.to_thread(app_call, f'/api/v1/events/{claimed}/claim', token=operator, body={}),
+                    *(asyncio.to_thread(ingest, item) for item in extra),
+                )
+            assert all(item['accepted']==1 and item['deduped']==0 for item in results[1:])
+            visible = app_call('/api/v1/events?limit=20', token=operator)['events']
+            for row in extra:
+                assert sum(item['id']==row['id'] and item['content']==row['content'] for item in visible)==1
+            assert sum(item['id']==claimed and item['state']=='claimed' for item in visible)==1
+            print('Concurrent fixture: twelve synthetic appends and one claim all remain visible.')
         await asyncio.to_thread(app_call,'/api/v1/auth/logout',body={'session_token':operator})
         try:
             async with asyncio.timeout(3):
@@ -161,7 +176,8 @@ def main():
                         time.sleep(.1)
                 else:
                     raise AssertionError('local server did not become ready')
-                asyncio.run(measure(base,f'ws://127.0.0.1:{port}/api/v1/ws',secret))
+                asyncio.run(measure(base,f'ws://127.0.0.1:{port}/api/v1/ws',secret,
+                                    run_redis_overlap=args.redis_local_port is not None))
             finally:
                 proc.terminate()
                 try: proc.wait(timeout=3)

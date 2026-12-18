@@ -55,46 +55,44 @@ impl HotStore for RedisHotStore {
     }
 
     async fn update_event(&self, event: SmsEvent) -> Option<SmsEvent> {
-        let mut entries = self.latest(self.capacity).await;
-        let mut found = false;
-        for existing in entries.iter_mut() {
-            if existing.id == event.id {
-                *existing = event.clone();
-                found = true;
-                break;
-            }
-        }
-        if !found {
+        // Find the prior encoded value, then atomically compare and replace
+        // just that row. Appends may move it but cannot be lost to a rewrite.
+        const REPLACE_ROW: &str = r#"
+            local rows = redis.call('LRANGE', KEYS[1], 0, ARGV[3])
+            for i, row in ipairs(rows) do
+                if row == ARGV[1] then
+                    redis.call('LSET', KEYS[1], i - 1, ARGV[2])
+                    return 1
+                end
+            end
+            return 0
+        "#;
+        let last = isize::try_from(self.capacity).ok()?.checked_sub(1)?;
+        if last < 0 {
             return None;
         }
-
-        // Rewrite list with updated entries.
+        let replacement = serde_json::to_string(&event).ok()?;
         let mut conn = self.client.clone();
-        let _: () = redis::cmd("DEL")
-            .arg(&self.list_key)
-            .query_async(&mut conn)
-            .await
-            .unwrap_or_default();
-        if !entries.is_empty() {
-            let payloads: Vec<String> = entries
-                .into_iter()
-                .map(|e| serde_json::to_string(&e).unwrap())
-                .collect();
-            let _: () = redis::cmd("RPUSH")
+        for _ in 0..3 {
+            let entries: Vec<String> = conn.lrange(&self.list_key, 0, last).await.ok()?;
+            let previous = entries.into_iter().find(|raw| {
+                serde_json::from_str::<SmsEvent>(raw).is_ok_and(|stored| stored.id == event.id)
+            })?;
+            let applied: i64 = redis::cmd("EVAL")
+                .arg(REPLACE_ROW)
+                .arg(1)
                 .arg(&self.list_key)
-                .arg(payloads)
+                .arg(previous)
+                .arg(&replacement)
+                .arg(last)
                 .query_async(&mut conn)
                 .await
-                .unwrap_or_default();
-            let _: () = redis::cmd("LTRIM")
-                .arg(&self.list_key)
-                .arg(0)
-                .arg((self.capacity as isize) - 1)
-                .query_async(&mut conn)
-                .await
-                .unwrap_or_default();
+                .ok()?;
+            if applied == 1 {
+                return Some(event);
+            }
         }
-        Some(event)
+        None
     }
 
     async fn get_event(&self, id: &str) -> Option<SmsEvent> {
