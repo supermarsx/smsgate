@@ -48,6 +48,23 @@ async def read_kind(ws, typ):
             if msg['type']==typ:
                 return msg.get('payload', {})
 
+def fixture_lpush_permission(allow):
+    # The controlled denial is only for the labelled disposable CI container.
+    cid = os.environ.get('SMSGATE_TEST_REDIS_CONTAINER', '')
+    password = os.environ.get('SMSGATE_TEST_REDIS_PASSWORD', '')
+    assert len(cid) == 64 and all(c in '0123456789abcdef' for c in cid)
+    assert len(password) == 48 and all(c in '0123456789abcdef' for c in password)
+    label = subprocess.check_output(
+        ['docker', 'inspect', '--format', '{{index .Config.Labels "smsgate.fixture"}}', cid],
+        text=True, timeout=5).strip()
+    assert label == '1'
+    outcome = subprocess.check_output(
+        ['docker', 'exec', '-e', 'REDISCLI_AUTH=' + password, cid, 'redis-cli', '--raw',
+         'ACL', 'SETUSER', 'default', '+lpush' if allow else '-lpush'],
+        text=True, timeout=5).strip()
+    assert outcome == 'OK'
+
+
 async def measure(base,wbase,secret,run_redis_overlap=False):
     app_call=lambda path,**kw:request(base,path,**kw)
     def login(user):
@@ -113,6 +130,33 @@ async def measure(base,wbase,secret,run_redis_overlap=False):
                 assert sum(item['id']==row['id'] and item['content']==row['content'] for item in visible)==1
             assert sum(item['id']==claimed and item['state']=='claimed' for item in visible)==1
             print('Concurrent fixture: twelve synthetic appends and one claim all remain visible.')
+        if run_redis_overlap and os.environ.get('SMSGATE_TEST_REDIS_CONTAINER'):
+            failure = event(76)
+            await asyncio.to_thread(fixture_lpush_permission, False)
+            try:
+                await asyncio.to_thread(app_call, '/api/v1/ingest', token=dev_token, device=dev_id,
+                                        body={'events': [failure]}, want=503)
+                latest = app_call('/api/v1/events?limit=20', token=operator)['events']
+                assert not any(row['id'] == failure['id'] for row in latest)
+                # The connection includes overlap notifications; only the failed event is forbidden.
+                try:
+                    async with asyncio.timeout(.25):
+                        while True:
+                            msg = json.loads(await ws.recv())
+                            assert msg.get('payload', {}).get('event', {}).get('id') != failure['id']
+                except TimeoutError:
+                    pass
+            finally:
+                await asyncio.to_thread(fixture_lpush_permission, True)
+            res = await asyncio.to_thread(ingest, failure)
+            assert res['accepted'] == 1 and res['deduped'] == 0
+            async with asyncio.timeout(5):
+                while True:
+                    msg = await read_kind(ws, 'EVENT_NEW')
+                    if msg['event']['id'] == failure['id']:
+                        assert msg['event']['content'] == failure['content']
+                        break
+            print('Controlled Redis write denial returned 503 without fanout; an identical retry was retained and broadcast.')
         await asyncio.to_thread(app_call,'/api/v1/auth/logout',body={'session_token':operator})
         try:
             async with asyncio.timeout(3):
