@@ -52,6 +52,17 @@ jobs:
             docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --json LRANGE syncserver:events 0 -1 | sha256sum
           }
           before="$(snapshot_hash)"
+          docker kill --signal KILL "$cid" >/dev/null
+          test "$(docker wait "$cid")" = 137
+          docker start "$cid" >/dev/null
+          for attempt in {1..100}; do
+            if [[ "$(docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --raw PING 2>/dev/null || true)" == PONG ]]; then break; fi
+            sleep 0.1
+          done
+          test "$(docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --raw PING)" = PONG
+          test "$(docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --raw LLEN syncserver:events)" = 76
+          test "$(snapshot_hash)" = "$before"
+          echo "Redis process restart after SIGKILL restored all 76 synthetic events with identical ordered contents."
           docker restart --time 10 "$cid" >/dev/null
           for attempt in {1..100}; do
             if [[ "$(docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --raw PING 2>/dev/null || true)" == PONG ]]; then break; fi
