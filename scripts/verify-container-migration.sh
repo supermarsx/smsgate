@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Synthetic integration regression for dedicated ephemeral CI runners only.
-set -euo pipefail
+set -Eeuo pipefail
 pg_tag="${1:?pass PostgreSQL 18.7-alpine or 19.0-alpine}"
 # Restrict all inputs before constructing image names.
 case "$pg_tag" in 18.7-alpine|19.0-alpine) ;; *) exit 2 ;; esac
@@ -38,7 +38,7 @@ wait_for() {
 for image in "$oldpg" "$newpg" "$oldredis" "$newredis"; do
   docker buildx imagetools inspect "$image" | awk -v ref="$image" '/^Digest:/ && !printed {print "REGISTRY_INDEX", ref, $2; printed=1} END {if(!printed) exit 1}'
   docker pull "$image"
-  docker image inspect --format 'PULLED {{index .RepoDigests 0}} {{.Os}}/{{.Architecture}} {{json .Config.Volumes}}' "$image"
+  docker image inspect --format 'PULLED {{index .RepoDigests 0}} {{.Os}}/{{.Architecture}} {{json .Config.Volumes}} {{.Config.WorkingDir}} {{.Config.User}}' "$image"
 done
 test "$(docker image inspect --format '{{json .Config.Volumes}}' "$oldpg")" = '{"/var/lib/postgresql/data":{}}'
 test "$(docker image inspect --format '{{json .Config.Volumes}}' "$newpg")" = '{"/var/lib/postgresql":{}}'
@@ -68,7 +68,7 @@ ingest() {
     curl --max-time 5 -fsS -H 'content-type: application/json' \
       -H 'authorization: Bearer fixture-token-only' -H 'x-device-id: disposable-fixture' \
       --data-binary @- "http://127.0.0.1:$port/api/v1/ingest" |
-    jq -e --argjson accepted "$3" --argjson deduped "$4" '.accepted == $accepted and .deduped == $deduped'
+    jq -e --argjson accepted "$3" --argjson deduped "$4" 'if .accepted == $accepted and .deduped == $deduped then true else error("Unexpected fixture ingest counters: \({accepted,deduped})") end'
 }
 has_data() {
   [[ "$(pg "$1" "SELECT payload::json->>'content' FROM events WHERE id='$2'")" == "$3" ]]
@@ -124,10 +124,13 @@ wait_for has_data pgnew new-fixture fixture-new
 has_redis redisnew new-fixture fixture-new
 has_ttl redisnew fixture-new
 test "$(rr redisnew SAVE)" = OK
+echo "Reopening Redis 8 and SMSGate to prove on-disk fixture retention"
+docker rm -f "$p-app" >/dev/null
 docker restart "$p-redisnew" >/dev/null
 wait_for bash -c "docker exec '$p-redisnew' redis-cli PING | grep -qx PONG"
 has_redis redisnew new-fixture fixture-new
 has_ttl redisnew fixture-new
+application pgnew redisnew
 ingest new-fixture fixture-new 0 1
 # Rollback reopens the original (never upgraded) volumes and excludes later writes.
 docker rm -f "$p-app" >/dev/null
