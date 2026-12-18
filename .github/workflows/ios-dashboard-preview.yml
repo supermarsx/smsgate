@@ -1,4 +1,4 @@
-name: iOS dashboard simulator preview
+name: iOS dashboard build verification
 on:
   push:
     branches: [diagnostics/ios-dashboard-preview]
@@ -6,6 +6,7 @@ on:
   pull_request:
     paths: ["ios-dashboard/**", ".github/workflows/ios-dashboard-preview.yml"]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -40,3 +41,28 @@ jobs:
           name: smsgate-ios-simulator-preview
           path: ${{ runner.temp }}/smsgate-ios-simulator-app.zip
           if-no-files-found: error
+  device-archive:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios-dashboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Archive release configuration for generic iOS (unsigned)
+        run: |
+          archive="$RUNNER_TEMP/SMSGateDashboard.xcarchive"
+          xcodebuild -project SMSGateDashboard.xcodeproj -scheme SMSGateDashboard \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
+          app="$archive/Products/Applications/SMSGateDashboard.app"
+          test -d "$app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.supermarsx.smsgate.dashboard
+          test "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$app/Info.plist")" = iPhoneOS
+          xcrun lipo -archs "$app/SMSGateDashboard" | grep -qw arm64
+          if codesign -dv "$app" 2>/dev/null; then
+            echo "Expected unsigned device archive" >&2
+            exit 1
+          fi
