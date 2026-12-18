@@ -23,17 +23,17 @@ jobs:
       - name: Build exact server candidate
         working-directory: syncserver
         run: cargo +1.100.1 build --locked --bin syncserver
-      - name: Run synthetic HTTP, WebSocket and app restart against disposable Redis
+      - name: Run synthetic HTTP, WebSocket and app and Redis restarts against disposable storage
         working-directory: syncserver
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/sms-fixture-venv"
           "$RUNNER_TEMP/sms-fixture-venv/bin/python" -m pip install --only-binary=:all: websockets==15.0.1
           redis_password="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
-          cid="$(docker run --detach --rm --publish 127.0.0.1::6379 \
+          cid="$(docker run --detach --mount type=volume,destination=/data --publish 127.0.0.1::6379 \
             redis:7.4.12-alpine3.22@sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446 \
-            redis-server --save '' --appendonly no --requirepass "$redis_password")"
-          trap 'docker stop --time 2 "$cid" >/dev/null 2>&1 || true' EXIT
+            redis-server --save '' --appendonly yes --appendfsync always --requirepass "$redis_password")"
+          trap 'docker rm -fv "$cid" >/dev/null 2>&1 || true' EXIT
           ipport="$(docker port "$cid" 6379/tcp)"
           [[ "$ipport" =~ ^127\.0\.0\.1:([0-9]{1,5})$ ]]
           port="${BASH_REMATCH[1]}"
@@ -48,3 +48,16 @@ jobs:
           event_count="$(docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --raw LLEN syncserver:events)"
           test "$event_count" = 76
           echo "Redis retained exactly 76 synthetic event records."
+          snapshot_hash() {
+            docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --json LRANGE syncserver:events 0 -1 | sha256sum
+          }
+          before="$(snapshot_hash)"
+          docker restart --time 10 "$cid" >/dev/null
+          for attempt in {1..100}; do
+            if [[ "$(docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --raw PING 2>/dev/null || true)" == PONG ]]; then break; fi
+            sleep 0.1
+          done
+          test "$(docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --raw PING)" = PONG
+          test "$(docker exec -e REDISCLI_AUTH="$redis_password" "$cid" redis-cli --raw LLEN syncserver:events)" = 76
+          test "$(snapshot_hash)" = "$before"
+          echo "Graceful Redis restart restored all 76 synthetic events with identical ordered contents."
