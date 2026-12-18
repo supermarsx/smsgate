@@ -6,7 +6,7 @@ The [isolated recovery run](https://github.com/supermarsx/smsgate/actions/runs/5
 uses generated plaintext markers and a disposable authenticated Redis 7.4 container bound to loopback.
 It checks that a WebSocket reconnect after a syncserver restart sees the existing claim and all
 12 concurrent arrivals. It then verifies that all 76 records have identical ordered contents
-after both an abrupt Redis process stop and a graceful Redis restart. This fixture uses
+after both an abrupt Redis process stop and a graceful Redis restart. A [follow-up run](https://github.com/supermarsx/smsgate/actions/runs/50243866197/job/154962659968) also confirms that a controlled write denial returns 503 without fanout, followed by a successful identical retry; all 77 records survived both restarts. This fixture uses
 append-only persistence with `appendfsync always` and reuses the same disposable storage volume.
 
 This does **not** validate the default Compose configuration, host or filesystem failure,
@@ -23,7 +23,7 @@ into CI logs or diagnostic fixtures.
 ## Redis outage fallback and recovery
 - **Detect**: `/readyz` exposes `hot_store` = pending. WS clients also receive `Degraded` notice.
 - **Fallback at startup only**: if Redis cannot be initialized at startup, the service can choose the in-memory store. An already-running server does not switch stores when Redis becomes unavailable.
-- **Do not treat ingest success as a recovery check**: the current Redis hot-store append path can discard storage errors while the server still accepts and broadcasts an event. Verify the expected synthetic event on reconnect and in the selected store.
+- **Do not treat ingest success as a recovery check**: the previous implementation could discard Redis storage errors while accepting and broadcasting an event. The staged ingest path returns a retryable 503 if it observes the append fail, and does not broadcast that failed event. A batch can have accepted earlier events before a failure; this is not a transactional batch or an exactly-once guarantee. Verify the expected synthetic event on reconnect and in the selected store.
 - **During outage**: keep syncserver up if it started with the memory fallback; restarting it discards in-memory events. For a Redis-backed instance, investigate storage before relying on live traffic or HTTP success counts.
 - **Recovery**:
   1. Restore Redis availability.
