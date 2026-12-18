@@ -6,7 +6,7 @@ on:
       - "syncserver/**"
       - ".github/workflows/ci-syncserver.yml"
   push:
-    branches: [master, main]
+    branches: [master, main, diagnostics/latest-action-pins]
     paths:
       - "syncserver/**"
       - ".github/workflows/ci-syncserver.yml"

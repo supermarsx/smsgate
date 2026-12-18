@@ -3,7 +3,7 @@ name: smsgate2 CI
 on:
   pull_request:
   push:
-    branches: [master, main]
+    branches: [master, main, diagnostics/latest-action-pins]
 
 concurrency:
   group: ci-${{ github.ref }}-${{ github.workflow }}
