@@ -2,7 +2,8 @@
  * @fileoverview WebSocket client for realtime events, presence, and metrics.
  */
 
-import { wsUrl } from "./config";
+import { appConfig, wsUrl } from "./config";
+import { http } from "./http";
 import type {
   ClientToServer,
   ServerToClient,
@@ -157,6 +158,9 @@ export class WsClient {
     connected: false
   };
   private reconnectAttempts = 0;
+  private reconnectionTimer: number | null = null;
+  private admission: AbortController | null = null;
+  private disposed = false;
   private session: Session;
   private pingTimer: number | null = null;
   private visibilityPaused = false;
@@ -205,15 +209,55 @@ export class WsClient {
       this.log?.("ws_skip_offline");
       return;
     }
-    if (this.visibilityPaused) return;
-    if (this.ws) this.ws.close();
-    const url = new URL(wsUrl());
-    // Prefer query param for browser WebSocket compatibility; headers are not available in browser WS.
-    url.searchParams.set("token", this.session.accessToken);
-    if (this.state.cursor) url.searchParams.set("resumeAfter", this.state.cursor);
-    this.ws = new WebSocket(url.toString());
+    if (this.visibilityPaused || this.disposed || this.admission) return;
+    this.cancelReconnect();
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
+    const admission = new AbortController();
+    this.admission = admission;
+    void this.openWithTicket(admission);
+  }
 
-    this.ws.onopen = () => {
+  private async openWithTicket(admission: AbortController): Promise<void> {
+    try {
+      const url = new URL(wsUrl());
+      const api = new URL(appConfig.apiBaseUrl, window.location.origin);
+      if (window.location.protocol === "https:" && (url.protocol !== "wss:" || api.protocol !== "https:")) {
+        throw new Error("Realtime requires HTTPS and a secure WebSocket");
+      }
+      const result = await http<{ ticket: string }>(this.session, "/ws/ticket", {
+        method: "POST",
+        cache: "no-store",
+        signal: admission.signal
+      });
+      if (admission.signal.aborted || this.disposed || this.visibilityPaused || this.admission !== admission) return;
+      if (typeof result?.ticket !== "string" || !/^[0-9a-f]{64}$/.test(result.ticket)) {
+        throw new Error("Invalid realtime ticket");
+      }
+      url.searchParams.delete("token");
+      url.searchParams.set("ticket", result.ticket);
+      if (this.state.cursor) url.searchParams.set("resumeAfter", this.state.cursor);
+      this.installSocket(new WebSocket(url.toString()));
+    } catch (error) {
+      if (admission.signal.aborted || this.disposed || this.admission !== admission) return;
+      const status = (error as { status?: number }).status;
+      this.wsErrors += 1;
+      this.emit({
+        connected: false,
+        lastError: status === 401 || status === 403 ? "Realtime sign-in is unavailable" : "Could not open realtime connection",
+        wsErrors: this.wsErrors
+      });
+      this.log?.("ws_admission_error");
+      if (status !== 401 && status !== 403) this.scheduleReconnect();
+    } finally {
+      if (this.admission === admission) this.admission = null;
+    }
+  }
+
+  private installSocket(socket: WebSocket): void {
+    this.ws = socket;
+
+    socket.onopen = () => {
+      if (this.ws !== socket || this.disposed) return;
       this.reconnectAttempts = 0;
       this.emit({ connected: true, lastError: undefined });
       this.log?.("ws_open");
@@ -221,7 +265,8 @@ export class WsClient {
       this.startPing();
     };
 
-    this.ws.onmessage = (event) => {
+    socket.onmessage = (event) => {
+      if (this.ws !== socket || this.disposed) return;
       try {
         const parsed = JSON.parse(event.data);
         const data = normalizeMessage(parsed);
@@ -239,13 +284,16 @@ export class WsClient {
       }
     };
 
-    this.ws.onerror = () => {
+    socket.onerror = () => {
+      if (this.ws !== socket || this.disposed) return;
       this.wsErrors += 1;
       this.log?.("ws_error");
       this.emit({ lastError: "WebSocket error", wsErrors: this.wsErrors });
     };
 
-    this.ws.onclose = () => {
+    socket.onclose = () => {
+      if (this.ws !== socket || this.disposed) return;
+      this.ws = null;
       this.emit({ connected: false });
       if (this.pingTimer) window.clearInterval(this.pingTimer);
       this.reconnects += 1;
@@ -260,6 +308,10 @@ export class WsClient {
    * @returns void
    */
   disconnect(): void {
+    this.disposed = true;
+    this.admission?.abort();
+    this.admission = null;
+    this.cancelReconnect();
     if (this.ws) {
       this.ws.onclose = null;
       this.ws.close();
@@ -388,15 +440,24 @@ export class WsClient {
     });
   }
 
+  private cancelReconnect(): void {
+    if (this.reconnectionTimer !== null) window.clearTimeout(this.reconnectionTimer);
+    this.reconnectionTimer = null;
+  }
+
   private scheduleReconnect() {
     if (this.session.accessToken.startsWith("offline-")) {
       this.log?.("ws_skip_offline_reconnect");
       return;
     }
-    if (this.visibilityPaused) return;
+    if (this.visibilityPaused || this.disposed) return;
+    this.cancelReconnect();
     this.reconnectAttempts += 1;
     const backoff = Math.min(30_000, 1000 * 2 ** this.reconnectAttempts);
-    window.setTimeout(() => this.connect(), backoff);
+    this.reconnectionTimer = window.setTimeout(() => {
+      this.reconnectionTimer = null;
+      this.connect();
+    }, backoff);
     this.log?.("ws_reconnect", `attempt=${this.reconnectAttempts}`);
     this.emit({ reconnects: this.reconnects });
   }
@@ -412,6 +473,11 @@ export class WsClient {
   private handleVisibilityChange = () => {
     if (typeof document === "undefined") return;
     this.visibilityPaused = document.hidden;
+    if (document.hidden) {
+      this.admission?.abort();
+      this.admission = null;
+      this.cancelReconnect();
+    }
     if (!document.hidden && !this.state.connected) {
       this.connect();
     }

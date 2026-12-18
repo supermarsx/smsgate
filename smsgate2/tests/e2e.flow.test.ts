@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../lib/http", () => ({ http: vi.fn().mockResolvedValue({ ticket: "a".repeat(64) }) }));
 
 import { WsClient } from "../lib/ws";
 import type { Session } from "../lib/auth";
 
 class PassiveWebSocket {
   static OPEN = 1;
+  static CONNECTING = 0;
   readyState = PassiveWebSocket.OPEN;
   onopen: ((_evt: any) => void) | null = null;
   onmessage: ((_evt: any) => void) | null = null;
@@ -30,7 +33,7 @@ const session: Session = {
 };
 
 describe("mocked e2e flow", () => {
-  it("walks login -> dashboard stream -> config update with reconnect", () => {
+  it("walks login -> dashboard stream -> config update with reconnect", async () => {
     (globalThis as any).WebSocket = PassiveWebSocket as any;
     const client = new WsClient(session, { numbers: ["+1555"] });
     let lastState: any = null;
@@ -38,6 +41,7 @@ describe("mocked e2e flow", () => {
       lastState = s;
     });
     client.connect();
+    await Promise.resolve();
     PassiveWebSocket.last?.onopen?.({});
     PassiveWebSocket.last?.onmessage?.({
       data: JSON.stringify({
@@ -52,5 +56,6 @@ describe("mocked e2e flow", () => {
     PassiveWebSocket.last?.onclose?.({});
     expect(lastState?.connected).toBe(false);
     unsub();
+    client.disconnect();
   });
 });

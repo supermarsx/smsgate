@@ -97,12 +97,18 @@ requests an offline token or sends IdP tokens to the browser. SAML and nested
 group/role mapping are not part of this implementation. Test the desired
 provider and its tenant settings before rollout.
 
-### Browser WebSocket rollout gate
+### Browser WebSocket admission ticket (staged follow-up)
 
-The compatibility candidate still accepts the dashboard's legacy bearer query
-on the WebSocket upgrade. Do not treat this as production-ready. Never record
-WebSocket query strings or authorization headers at proxies, application
-logging, or telemetry. For rollout, replace the browser query bearer with a
-short-lived, single-use upgrade ticket obtained over authenticated HTTPS. Native
-clients can use the existing Authorization header. Verified membership in a
-directory or identity provider does not give a separate tenant feed.
+The browser obtains a 20-second, single-use WebSocket upgrade ticket over the
+Bearer-authenticated HTTPS `POST /api/v1/ws/ticket` route. The endpoint and
+upgrade both require `events.read`; the underlying session is rechecked on
+the socket, so expiry or revocation also ends the live stream. The browser
+never puts its session bearer in the URL. Native callers can continue sending
+Authorization on the upgrade. The old raw-bearer query is no longer accepted.
+
+Put the dashboard, mint, and upgrade behind HTTPS/WSS and route the mint and
+upgrade to the same server instance because tickets are in memory. Avoid
+logging authorization headers, WebSocket query strings, and credentials even
+though browser tickets expire quickly. This is a shared event feed, not tenant
+isolation. Do not deploy the candidate without the authorization and actual
+identity-provider checks.

@@ -56,6 +56,8 @@ async def measure(base,wbase,secret):
     restricted=login('fixture-restricted@example.invalid')
     app_call('/api/v1/events',want=401)
     app_call('/api/v1/events',token=restricted,want=403)
+    app_call('/api/v1/ws/ticket',token=restricted,body={},want=403)
+    app_call('/api/v1/ws/ticket',body={},want=401)
     try:
         async with websockets.connect(wbase,additional_headers={'Authorization': 'Bearer '+restricted},
                                       proxy=None,open_timeout=3):
@@ -93,8 +95,15 @@ async def measure(base,wbase,secret):
         await asyncio.to_thread(app_call,f"/api/v1/events/{e['id']}/claim",token=operator,body={})
         update=await read_kind(ws,'EVENT_UPDATE')
         assert update['event']['id']==e['id'] and update['event']['state']=='claimed', update['event'].get('state')
-    async with websockets.connect(wbase,**client_args) as ws:
+    browser_ticket = app_call('/api/v1/ws/ticket',token=operator,body={})['ticket']
+    ticket_url = f'{wbase}?ticket={browser_ticket}'
+    async with websockets.connect(ticket_url,proxy=None,open_timeout=3) as ws:
         await read_kind(ws,'WELCOME')
+        try:
+            async with websockets.connect(ticket_url,proxy=None,open_timeout=3):
+                raise AssertionError('single-use upgrade ticket was accepted twice')
+        except websockets.InvalidStatus as exc:
+            assert exc.response.status_code==401
         snap=await read_kind(ws,'SNAPSHOT')
         assert sum(x['id']==event(63)['id'] and x['state']=='claimed' for x in snap['events'])==1
         await asyncio.to_thread(app_call,'/api/v1/auth/logout',body={'session_token':operator})

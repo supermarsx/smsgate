@@ -24,6 +24,27 @@ use crate::{
     ws_types::{ClientMessage, ConfigUpdate, PageDirection, PagePayload, ServerMessage},
 };
 
+/// Issue a short-lived upgrade ticket for a dashboard authenticated by its bearer.
+pub async fn issue_ticket(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some(token) = bearer_token(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(auth) = authenticate_user(&state.session_store, token) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if let Err(status) = require_events_read(&auth) {
+        return status.into_response();
+    }
+    let Some(ticket) = state.ws_tickets.issue(token) else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        axum::Json(serde_json::json!({ "ticket": ticket })),
+    )
+        .into_response()
+}
+
 /// Upgrade HTTP requests to WebSocket and spawn session tasks.
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
@@ -35,9 +56,7 @@ pub async fn ws_handler(
     let session_token = if headers.contains_key(axum::http::header::AUTHORIZATION) {
         bearer_token(&headers).map(str::to_owned)
     } else {
-        // Browser WebSocket API cannot set Authorization. Retain the dashboard
-        // transport contract until a separate ticket/cookie migration.
-        token_from_query(&uri)
+        upgrade_ticket(&uri).and_then(|ticket| state.ws_tickets.consume(ticket))
     };
     let Some(token) = session_token else {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -419,18 +438,13 @@ async fn config_update(state: &AppState) -> ConfigUpdate {
     ConfigUpdate::from(envelope)
 }
 
-fn token_from_query(uri: &axum::http::Uri) -> Option<String> {
-    uri.query().and_then(|query| {
-        query.split('&').find_map(|pair| {
-            pair.split_once('=').and_then(|(key, value)| {
-                if key == "token" {
-                    Some(value.to_string())
-                } else {
-                    None
-                }
-            })
-        })
-    })
+fn upgrade_ticket(uri: &axum::http::Uri) -> Option<&str> {
+    let mut tickets = uri.query()?.split('&').filter_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == "ticket").then_some(value)
+    });
+    let ticket = tickets.next()?;
+    tickets.next().is_none().then_some(ticket)
 }
 
 #[cfg(test)]

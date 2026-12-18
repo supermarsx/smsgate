@@ -112,6 +112,7 @@ pub struct AppState {
     pub pairing_store: Arc<crate::pairing::PairingStore>,
     /// Session store for user principals.
     pub session_store: Arc<SessionStore>,
+    pub(crate) ws_tickets: Arc<crate::auth::ws_ticket::WsTicketStore>,
     /// Local user store for simple_signin.
     pub user_store: Arc<UserStore>,
     /// Audit service for recording security and config changes.
@@ -270,6 +271,7 @@ impl AppState {
             persistence_worker,
             pairing_store,
             session_store,
+            ws_tickets: Arc::default(),
             user_store,
             audit,
             numbers,

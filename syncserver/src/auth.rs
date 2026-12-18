@@ -19,6 +19,7 @@ pub mod rbac;
 pub mod session;
 pub mod user;
 pub mod users;
+pub(crate) mod ws_ticket;
 
 /// Actor types recognized by the system.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -126,6 +126,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(presence::heartbeat),
         )
         .route("/api/v1/ws", axum::routing::get(ws::ws_handler))
+        .route("/api/v1/ws/ticket", axum::routing::post(ws::issue_ticket))
         .route(
             "/api/v1/device/config",
             axum::routing::get(device::get_device_config),
