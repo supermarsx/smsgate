@@ -69,7 +69,6 @@ export function LoginPanel({ onLogin }: Props) {
   const [form, setForm] = useState({
     username: defaultAdminUser,
     password: "",
-    domain: "",
     mfaCode: ""
   });
   const [newPassword, setNewPassword] = useState("");
@@ -92,8 +91,7 @@ export function LoginPanel({ onLogin }: Props) {
   }
 
   async function startOAuth() {
-    const redirectUri = window.location.origin + "/login/oauth/callback";
-    const url = await buildOAuthAuthorizeUrl(redirectUri);
+    const url = await buildOAuthAuthorizeUrl();
     window.location.href = url;
   }
 
@@ -135,13 +133,10 @@ export function LoginPanel({ onLogin }: Props) {
         return;
       }
 
-      const fn = mode === "simple_signin" ? loginSimple : loginDomain;
-      const result = await fn(
-        form.username,
-        form.password,
-        mode === "domain_signin" ? form.domain : undefined,
-        form.mfaCode
-      );
+      const result =
+        mode === "simple_signin"
+          ? await loginSimple(form.username, form.password, form.mfaCode)
+          : await loginDomain(form.username, form.password);
 
       if (result.error) {
         setError(result.error);
@@ -332,15 +327,6 @@ export function LoginPanel({ onLogin }: Props) {
               onChange={(e) => setForm({ ...form, username: e.target.value })}
             />
           </div>
-          {mode === "domain_signin" && (
-            <div className="form-row">
-              <label htmlFor="domain">{t("loginDomainOptional", "Domain (optional)")}</label>
-              <input id="domain" value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} />
-              <div className="muted small">
-                {t("loginDomainPlaceholder", "Enter your AD/LDAP domain (e.g., corp.local)")}
-              </div>
-            </div>
-          )}
           <div className="form-row">
             <label htmlFor="password">{t("loginPassword", "Password")}</label>
             <input

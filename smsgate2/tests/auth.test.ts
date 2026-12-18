@@ -18,7 +18,7 @@ import type { Session } from "../lib/auth";
 
 // Mock config and smtp service dependencies
 vi.mock("../lib/config", () => ({
-  appConfig: { apiBaseUrl: "http://api" },
+  appConfig: { apiBaseUrl: "https://api.example/api/v1" },
   wsUrl: () => "ws://example/ws"
 }));
 
@@ -30,7 +30,7 @@ vi.mock("../lib/smtp-service", () => ({
 }));
 
 type FetchResponse = { ok: boolean; status: number; json: () => any; text: () => any };
-const mockFetch = vi.fn<() => Promise<FetchResponse>>();
+const mockFetch = vi.fn<(url: string, options?: RequestInit) => Promise<FetchResponse>>();
 
 global.fetch = mockFetch as any;
 
@@ -126,10 +126,14 @@ describe("password reset and login flows", () => {
     const session: Session = {
       accessToken: "t",
       expiresAt: Date.now() + 1000,
-      user: { id: "1", name: "d", role: "admin", authMode: "domain_signin" }
+      user: { id: "1", name: "d", role: "manager", authMode: "domain_signin" }
     };
     mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ session }), text: async () => "" });
     const res = await loginDomain("u", "p");
+    const [url, options] = mockFetch.mock.lastCall!;
+    expect(String(url)).toMatch(/\/api\/v1\/auth\/domain_signin$/);
+    expect(String(url)).not.toContain("/api/v1/api/v1");
+    expect(JSON.parse(String(options?.body))).toEqual({ mode: "domain_signin", username: "u", password: "p" });
     expect(res.session).toEqual(session);
     expect(loadSession()).toEqual(session);
   });
@@ -187,43 +191,43 @@ describe("oauth helpers", () => {
     vi.restoreAllMocks();
   });
 
-  it("builds authorize url and stores verifier", async () => {
-    // Stable crypto for deterministic code verifier/challenge
-    const randomBytes = new Uint8Array(32).fill(1);
-    const digest = new Uint8Array(32).fill(2);
-    const getRandomValues = vi.fn((arr: Uint8Array) => {
-      arr.set(randomBytes);
-      return arr;
+  it("uses the backend start response and keeps the private proof in the tab", async () => {
+    mockFetch.mockResolvedValue({
+      ok: true, status: 200,
+      json: async () => ({
+        authorizationUrl: "https://id.example/authorize?code_challenge_method=S256",
+        state: "state-1", browserProof: "private-1"
+      }),
+      text: async () => ""
     });
-    const digestMock = vi.fn(async () => digest.buffer);
-    vi.stubGlobal("crypto", {
-      getRandomValues,
-      subtle: { digest: digestMock },
-      randomUUID: () => "uuid"
-    } as any);
-
-    const url = await buildOAuthAuthorizeUrl("http://localhost/cb", "client");
-    expect(url).toContain("client_id=client");
-    expect(url).toContain("redirect_uri=http%3A%2F%2Flocalhost%2Fcb");
-    expect(localStorage.getItem("smsgate2_pkce_verifier")).toBeTruthy();
-    expect(digestMock).toHaveBeenCalled();
+    expect(await buildOAuthAuthorizeUrl()).toContain("code_challenge_method=S256");
+    expect(mockFetch.mock.lastCall?.[0]).toBe("https://api.example/api/v1/auth/oauth/start");
+    expect(localStorage.getItem("smsgate2_oidc_transaction")).toBeNull();
+    expect(sessionStorage.getItem("smsgate2_oidc_transaction")).toContain("private-1");
   });
 
-  it("exchanges oauth code using stored verifier", async () => {
-    localStorage.setItem("smsgate2_pkce_verifier", "verifier");
-    const session: Session = {
-      accessToken: "tok",
-      expiresAt: Date.now() + 1000,
-      user: { id: "1", name: "o", role: "admin", authMode: "oauth" }
-    };
-    mockFetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({ session }), text: async () => "" });
-    const res = await exchangeOAuthCode("code", "http://cb");
-    expect(res).toEqual(session);
-    expect(localStorage.getItem("smsgate2_pkce_verifier")).toBeNull();
+  it("exchanges only the matching transaction once and keeps the session tab-local", async () => {
+    sessionStorage.setItem("smsgate2_oidc_transaction", JSON.stringify({state: "state-2", browserProof: "private-2"}));
+    mockFetch.mockResolvedValue({
+      ok: true, status: 200,
+      json: async () => ({ session_token: "fixture-token", expires_at: new Date().toISOString(), user_id: "oidc:fixture", role: "manager" }),
+      text: async () => ""
+    });
+    const res = await exchangeOAuthCode("code", "state-2");
+    expect(res?.user.authMode).toBe("oauth");
+    expect(res?.refreshToken).toBeUndefined();
+    expect(JSON.parse(String(mockFetch.mock.lastCall?.[1]?.body))).toEqual({
+      code: "code", state: "state-2", browserProof: "private-2"
+    });
+    expect(sessionStorage.getItem("smsgate2_oidc_transaction")).toBeNull();
+    await expect(exchangeOAuthCode("code", "state-2")).rejects.toThrow(/transaction/i);
   });
 
-  it("throws when verifier missing", async () => {
-    await expect(exchangeOAuthCode("code", "http://cb")).rejects.toThrow(/verifier/i);
+  it("does not submit a callback for the wrong tab state", async () => {
+    sessionStorage.setItem("smsgate2_oidc_transaction", JSON.stringify({state: "expected", browserProof: "private"}));
+    await expect(exchangeOAuthCode("code", "unexpected")).rejects.toThrow(/state/i);
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("smsgate2_oidc_transaction")).toBeNull();
   });
 });
 

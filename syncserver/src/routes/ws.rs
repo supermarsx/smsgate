@@ -8,13 +8,18 @@ use axum::{
         ConnectInfo, State,
     },
     http::{HeaderMap, StatusCode},
-    response::Response,
+    response::{IntoResponse, Response},
 };
-use tokio::time::timeout;
+use tokio::time::{interval, timeout};
 
 use crate::{
-    auth::{AuthContext, Principal},
+    auth::{
+        session::SessionStore,
+        user::{authenticate_user, bearer_token},
+        AuthContext,
+    },
     presence::PresenceEntry,
+    routes::events::require_events_read,
     state::AppState,
     ws_types::{ClientMessage, ConfigUpdate, PageDirection, PagePayload, ServerMessage},
 };
@@ -27,32 +32,51 @@ pub async fn ws_handler(
     headers: HeaderMap,
     uri: axum::http::Uri,
 ) -> Response {
+    let session_token = if headers.contains_key(axum::http::header::AUTHORIZATION) {
+        bearer_token(&headers).map(str::to_owned)
+    } else {
+        // Browser WebSocket API cannot set Authorization. Retain the dashboard
+        // transport contract until a separate ticket/cookie migration.
+        token_from_query(&uri)
+    };
+    let Some(token) = session_token else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(auth) = authenticate_user(&state.session_store, &token) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    if let Err(status) = require_events_read(&auth) {
+        return status.into_response();
+    }
     if !state.try_acquire_connection().await {
-        return Response::builder()
-            .status(axum::http::StatusCode::TOO_MANY_REQUESTS)
-            .body(axum::body::Body::from("max connections reached"))
-            .unwrap();
+        return (StatusCode::TOO_MANY_REQUESTS, "max connections reached").into_response();
     }
-    // Require a bearer session token to establish WS.
-    let session_token = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(|s| s.trim().to_string())
-        .or_else(|| token_from_query(&uri));
-    let auth_ctx = session_token
-        .and_then(|t| state.session_store.validate(&t))
-        .map(|session| AuthContext {
-            principal: session.principal,
-        });
-    if auth_ctx.is_none() {
-        state.release_connection();
-        return Response::builder()
-            .status(StatusCode::UNAUTHORIZED)
-            .body(axum::body::Body::from("missing or invalid session"))
-            .unwrap();
+
+    let slot = ConnectionSlot(state.clone());
+    ws.on_upgrade(move |socket| async move {
+        let _slot = slot;
+        handle_socket(socket, state, peer, auth, token).await;
+    })
+}
+
+struct ConnectionSlot(AppState);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.release_connection();
     }
-    ws.on_upgrade(move |socket| handle_socket(socket, state, peer, auth_ctx.unwrap()))
+}
+
+struct ReadLease<'a> {
+    sessions: &'a SessionStore,
+    token: &'a str,
+}
+
+impl ReadLease<'_> {
+    fn check(&self) -> Result<(), ()> {
+        let auth = authenticate_user(self.sessions, self.token).ok_or(())?;
+        require_events_read(&auth).map_err(|_| ())
+    }
 }
 
 async fn handle_socket(
@@ -60,22 +84,36 @@ async fn handle_socket(
     state: AppState,
     peer: std::net::SocketAddr,
     auth: AuthContext,
+    token: String,
 ) {
+    let lease = ReadLease {
+        sessions: &state.session_store,
+        token: &token,
+    };
+    if lease.check().is_err() {
+        return;
+    }
     let mut rx = state.subscribe_events();
     let cfg = state.config.read().await;
     let snapshot_limit = cfg.config.server.ws_snapshot_limit as usize;
     drop(cfg);
 
-    if send_welcome(&mut socket).await.is_err() {
+    if send_welcome(&mut socket, &lease).await.is_err() {
         return;
     }
-    if send_config_snapshot(&mut socket, &state).await.is_err() {
+    if send_config_snapshot(&mut socket, &state, &lease)
+        .await
+        .is_err()
+    {
         return;
     }
-    if send_degraded_notice(&mut socket, &state).await.is_err() {
+    if send_degraded_notice(&mut socket, &state, &lease)
+        .await
+        .is_err()
+    {
         return;
     }
-    if send_snapshot(&mut socket, &state, snapshot_limit)
+    if send_snapshot(&mut socket, &state, snapshot_limit, &lease)
         .await
         .is_err()
     {
@@ -87,16 +125,22 @@ async fn handle_socket(
         "ws_session",
         otel.name = "ws.session",
         peer = %peer,
-        actor = %auth_label(&auth),
+        actor = %auth.actor_label(),
         connections = state.connection_count.load(std::sync::atomic::Ordering::Relaxed)
     );
     let _guard = session_span.enter();
 
+    let mut recheck = interval(Duration::from_secs(1));
     loop {
         tokio::select! {
+            _ = recheck.tick() => {
+                if lease.check().is_err() {
+                    break;
+                }
+            }
             msg = socket.recv() => {
                 if let Some(Ok(message)) = msg {
-                    if handle_client_message(&mut socket, &state, message)
+                    if handle_client_message(&mut socket, &state, message, &lease)
                         .await
                         .is_err()
                     {
@@ -116,7 +160,7 @@ async fn handle_socket(
                             message = message_label(&server_msg)
                         );
                         let _guard = send_span.enter();
-                        if send_json(&mut socket, &server_msg).await.is_err() {
+                        if send_json(&mut socket, &server_msg, &lease).await.is_err() {
                             break;
                         }
                     }
@@ -126,14 +170,18 @@ async fn handle_socket(
             }
         }
     }
-    state.release_connection();
 }
 
-async fn send_welcome(socket: &mut WebSocket) -> Result<(), ()> {
-    send_json(socket, &ServerMessage::Welcome { version: "1" }).await
+async fn send_welcome(socket: &mut WebSocket, lease: &ReadLease<'_>) -> Result<(), ()> {
+    send_json(socket, &ServerMessage::Welcome { version: "1" }, lease).await
 }
 
-async fn send_snapshot(socket: &mut WebSocket, state: &AppState, limit: usize) -> Result<(), ()> {
+async fn send_snapshot(
+    socket: &mut WebSocket,
+    state: &AppState,
+    limit: usize,
+    lease: &ReadLease<'_>,
+) -> Result<(), ()> {
     let events = state.hot_store.latest(limit).await;
     let newest_id = events.first().map(|e| e.id.clone());
     let oldest_id = events.last().map(|e| e.id.clone());
@@ -148,15 +196,28 @@ async fn send_snapshot(socket: &mut WebSocket, state: &AppState, limit: usize) -
         presence,
         metrics,
     };
-    send_json(socket, &message).await
+    send_json(socket, &message, lease).await
 }
 
-async fn send_config_snapshot(socket: &mut WebSocket, state: &AppState) -> Result<(), ()> {
+async fn send_config_snapshot(
+    socket: &mut WebSocket,
+    state: &AppState,
+    lease: &ReadLease<'_>,
+) -> Result<(), ()> {
     let snapshot = config_update(state).await;
-    send_json(socket, &ServerMessage::ConfigSnapshot { config: snapshot }).await
+    send_json(
+        socket,
+        &ServerMessage::ConfigSnapshot { config: snapshot },
+        lease,
+    )
+    .await
 }
 
-async fn send_degraded_notice(socket: &mut WebSocket, state: &AppState) -> Result<(), ()> {
+async fn send_degraded_notice(
+    socket: &mut WebSocket,
+    state: &AppState,
+    lease: &ReadLease<'_>,
+) -> Result<(), ()> {
     if !state
         .ready_flags
         .hot_store_ready
@@ -167,6 +228,7 @@ async fn send_degraded_notice(socket: &mut WebSocket, state: &AppState) -> Resul
             &ServerMessage::Degraded {
                 reason: "hot_store degraded, using in-memory fallback".into(),
             },
+            lease,
         )
         .await?;
     }
@@ -177,31 +239,46 @@ async fn handle_client_message(
     socket: &mut WebSocket,
     state: &AppState,
     message: Message,
+    lease: &ReadLease<'_>,
 ) -> Result<(), ()> {
+    lease.check()?;
     match message {
         Message::Text(text) => match serde_json::from_str::<ClientMessage>(&text) {
-            Ok(ClientMessage::Ping) => send_json(socket, &ServerMessage::Pong).await?,
+            Ok(ClientMessage::Ping) => send_json(socket, &ServerMessage::Pong, lease).await?,
             Ok(ClientMessage::ConfigRefresh) => {
                 let snapshot = config_update(state).await;
-                send_json(socket, &ServerMessage::ConfigSnapshot { config: snapshot }).await?;
+                send_json(
+                    socket,
+                    &ServerMessage::ConfigSnapshot { config: snapshot },
+                    lease,
+                )
+                .await?;
             }
             Ok(ClientMessage::Subscribe { .. }) => {
                 // No-op for now; subscriptions will be enforced when number scoping is added.
             }
             Ok(ClientMessage::PageBefore { anchor_id, limit }) => {
-                send_page(socket, state, PageDirection::Before, anchor_id, limit).await?;
+                send_page(
+                    socket,
+                    state,
+                    PageDirection::Before,
+                    anchor_id,
+                    limit,
+                    lease,
+                )
+                .await?;
             }
             Ok(ClientMessage::PageAfter { anchor_id, limit }) => {
-                send_page(socket, state, PageDirection::After, anchor_id, limit).await?;
+                send_page(socket, state, PageDirection::After, anchor_id, limit, lease).await?;
             }
             Ok(ClientMessage::Page { before, limit }) => {
                 if let Some(anchor) = before {
-                    send_page(socket, state, PageDirection::Before, anchor, limit).await?;
+                    send_page(socket, state, PageDirection::Before, anchor, limit, lease).await?;
                 }
             }
             Err(_) => {
                 if text.trim().eq_ignore_ascii_case("ping") {
-                    send_json(socket, &ServerMessage::Pong).await?;
+                    send_json(socket, &ServerMessage::Pong, lease).await?;
                 }
             }
         },
@@ -215,20 +292,27 @@ async fn handle_client_message(
     Ok(())
 }
 
-async fn send_json(socket: &mut WebSocket, msg: &ServerMessage) -> Result<(), ()> {
+async fn send_json(
+    socket: &mut WebSocket,
+    msg: &ServerMessage,
+    lease: &ReadLease<'_>,
+) -> Result<(), ()> {
+    lease.check()?;
     match serde_json::to_string(msg) {
         Ok(payload) => {
-            if timeout(
+            match timeout(
                 Duration::from_secs(5),
                 socket.send(Message::Text(payload.into())),
             )
             .await
-            .is_err()
             {
-                tracing::warn!(target: "paging", message = message_label(msg), "ws send timeout");
-                return Err(());
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(_)) => Err(()),
+                Err(_) => {
+                    tracing::warn!(target: "paging", message = message_label(msg), "ws send timeout");
+                    Err(())
+                }
             }
-            Ok(())
         }
         Err(err) => {
             tracing::error!(error = %err, "failed to serialize WS message");
@@ -243,6 +327,7 @@ async fn send_page(
     direction: PageDirection,
     anchor_id: String,
     limit: Option<u32>,
+    lease: &ReadLease<'_>,
 ) -> Result<(), ()> {
     let cfg = state.config.read().await;
     let limit = limit
@@ -266,7 +351,7 @@ async fn send_page(
         oldest_id,
         newest_id,
     };
-    send_json(socket, &ServerMessage::Page(payload)).await
+    send_json(socket, &ServerMessage::Page(payload), lease).await
 }
 
 fn message_label(msg: &ServerMessage) -> &'static str {
@@ -283,13 +368,6 @@ fn message_label(msg: &ServerMessage) -> &'static str {
         ServerMessage::SimUpdate { .. } => "sim_update",
         ServerMessage::Degraded { .. } => "degraded_notice",
         ServerMessage::Pong => "pong",
-    }
-}
-
-fn auth_label(ctx: &AuthContext) -> String {
-    match &ctx.principal {
-        Principal::User { id, .. } => format!("user:{id}"),
-        Principal::Device { id } => format!("device:{id}"),
     }
 }
 
@@ -340,4 +418,46 @@ fn token_from_query(uri: &axum::http::Uri) -> Option<String> {
             })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        auth::{permissions, Principal, Role},
+        config::AppConfig,
+    };
+
+    #[tokio::test]
+    async fn read_lease_fails_after_revocation_or_expiration() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = AppConfig::default();
+        config.database.path = Some(dir.path().join("events.json").display().to_string());
+        let state = AppState::new(config.clone()).await;
+        let principal = Principal::User {
+            id: "fixture-user".into(),
+            role: Role {
+                name: "fixture-viewer".into(),
+                precedence: 1,
+                permissions: vec![permissions::EVENTS_READ.into()],
+            },
+        };
+        let session = state.session_store.create_session(principal.clone());
+        let lease = ReadLease {
+            sessions: &state.session_store,
+            token: &session.token,
+        };
+        assert_eq!(lease.check(), Ok(()));
+        state.session_store.revoke(&session.token);
+        assert!(lease.check().is_err());
+
+        config.auth.session_ttl_secs = 0;
+        let expired_sessions = SessionStore::new(&config.auth);
+        let expired = expired_sessions.create_session(principal);
+        let lease = ReadLease {
+            sessions: &expired_sessions,
+            token: &expired.token,
+        };
+        assert!(lease.check().is_err());
+    }
 }

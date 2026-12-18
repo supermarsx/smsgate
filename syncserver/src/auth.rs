@@ -316,6 +316,8 @@ pub mod permissions {
     pub const EVENTS_CLAIM: &str = "events.claim";
     pub const EVENTS_VERIFY: &str = "events.verify";
     pub const EVENTS_REJECT: &str = "events.reject";
+    pub const CONTACTS_READ: &str = "contacts.read";
+    pub const CONTACTS_WRITE: &str = "contacts.write";
     pub const DEVICES_READ: &str = "devices.read";
     pub const DEVICES_WRITE: &str = "devices.write";
     pub const DEVICES_DISABLE: &str = "devices.disable";
@@ -338,6 +340,8 @@ pub mod permissions {
             EVENTS_CLAIM.into(),
             EVENTS_VERIFY.into(),
             EVENTS_REJECT.into(),
+            CONTACTS_READ.into(),
+            CONTACTS_WRITE.into(),
             DEVICES_READ.into(),
             DEVICES_WRITE.into(),
             DEVICES_DISABLE.into(),

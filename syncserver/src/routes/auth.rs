@@ -1,6 +1,11 @@
 //! Authentication endpoints for simple_signin, domain_signin, and OAuth callbacks.
 
-use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
+use axum::{
+    extract::State,
+    http::{header, StatusCode},
+    response::IntoResponse,
+    Json,
+};
 use lettre::{
     message::Mailbox, transport::smtp::authentication::Credentials, AsyncSmtpTransport,
     AsyncTransport, Message, Tokio1Executor,
@@ -10,8 +15,8 @@ use totp_rs::{Algorithm, Builder, Secret};
 use tracing;
 
 use crate::{
-    auth::{domain::authenticate_domain, oauth::validate_id_token, Principal},
-    config::AuthMode,
+    auth::{domain::authenticate_domain, oauth, Principal},
+    config::{AuthMode, UiAuthModes},
     error::AppError,
     routes::context::RequestContext,
     state::AppState,
@@ -51,6 +56,84 @@ pub struct RefreshRequest {
     pub session_token: String,
 }
 
+/// GET /api/v1/config/public-auth-modes: no provider URLs or secrets.
+pub async fn available_modes(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let cfg = state.config.read().await;
+    let modes = &cfg.config.auth.modes;
+    Json(serde_json::json!({"authModes": UiAuthModes {
+        oauth: modes.contains(&AuthMode::Oauth),
+        simple_signin: modes.contains(&AuthMode::SimpleSignin),
+        domain_signin: modes.contains(&AuthMode::DomainSignin),
+    }}))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OidcCallback {
+    code: String,
+    state: String,
+    browser_proof: String,
+}
+
+async fn require_oidc_enabled(state: &AppState) -> Result<(), AppError> {
+    if !state
+        .config
+        .read()
+        .await
+        .config
+        .auth
+        .modes
+        .contains(&AuthMode::Oauth)
+    {
+        return Err(AppError::Validation("SSO sign-in is disabled".into()));
+    }
+    Ok(())
+}
+
+pub async fn start_oidc(State(state): State<AppState>) -> Result<impl IntoResponse, AppError> {
+    require_oidc_enabled(&state).await?;
+    let request = oauth::begin().await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(request)))
+}
+
+pub async fn finish_oidc(
+    State(state): State<AppState>,
+    ctx: RequestContext,
+    Json(payload): Json<OidcCallback>,
+) -> Result<impl IntoResponse, AppError> {
+    require_oidc_enabled(&state).await?;
+    let (principal, valid_until) =
+        oauth::finish(payload.code, &payload.state, &payload.browser_proof).await?;
+    require_oidc_enabled(&state).await?;
+    let Principal::User { id, .. } = &principal else {
+        return Err(AppError::Internal("unexpected SSO principal".into()));
+    };
+    let session = state
+        .session_store
+        .create_sso_session(principal.clone(), valid_until);
+    state
+        .audit
+        .log_login(
+            id.clone(),
+            AuthMode::Oauth,
+            "success".into(),
+            ctx.ip.unwrap_or_else(|| "unknown".into()),
+            ctx.user_agent,
+            false,
+            ctx.correlation_id,
+        )
+        .await;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(LoginResponse {
+            session_token: session.token,
+            user_id: id.clone(),
+            role: principal_role(&principal),
+            expires_at: session.expires_at.to_rfc3339(),
+        }),
+    ))
+}
+
 /// POST /api/v1/auth/login
 pub async fn login(
     State(state): State<AppState>,
@@ -85,8 +168,7 @@ async fn perform_login(
     ctx: RequestContext,
     payload: LoginRequest,
 ) -> Result<impl IntoResponse, AppError> {
-    let cfg_guard = state.config.read().await;
-    let cfg = cfg_guard.config.clone();
+    let cfg = state.config.read().await.config.clone();
     if !cfg.auth.modes.contains(&payload.mode) {
         let err = AppError::Validation("auth mode disabled".into());
         state
@@ -110,15 +192,7 @@ async fn perform_login(
         return Err(err);
     }
 
-    let login_span = tracing::info_span!(
-        target: "auth",
-        "auth_login",
-        mode = ?payload.mode,
-        identity = %payload.username
-    );
-    let _guard = login_span.enter();
-
-    let attempt = (|| -> Result<(Principal, bool), AppError> {
+    let attempt: Result<(Principal, bool), AppError> = async {
         let mut two_fa_passed = false;
         let principal = match payload.mode {
             AuthMode::SimpleSignin => {
@@ -153,18 +227,13 @@ async fn perform_login(
                     .password
                     .as_deref()
                     .ok_or_else(|| AppError::Validation("password required".into()))?;
-                authenticate_domain(&cfg.auth, &payload.username, password)
+                authenticate_domain(&payload.username, password).await
             }
-            AuthMode::Oauth => {
-                let id_token = payload
-                    .id_token
-                    .as_deref()
-                    .ok_or_else(|| AppError::Validation("id_token required".into()))?;
-                validate_id_token(&cfg.auth, id_token)
-            }
+            AuthMode::Oauth => Err(AppError::Validation("OIDC sign-in is not available".into())),
         }?;
         Ok((principal, two_fa_passed))
-    })();
+    }
+    .await;
 
     let (principal, two_fa_passed) = match attempt {
         Ok(ok) => ok,
@@ -205,14 +274,11 @@ async fn perform_login(
             return Err(err);
         }
     };
-    drop(cfg_guard);
-
     let session = state.session_store.create_session(principal.clone());
     let actor = principal_actor(&principal);
     tracing::info!(
         target: "auth",
         actor = %actor,
-        session = %session.token,
         "login succeeded"
     );
     state
@@ -274,7 +340,7 @@ pub async fn logout(
             "auth.logout".into(),
             None,
             "success".into(),
-            serde_json::json!({ "session": payload.session_token }),
+            serde_json::json!({}),
             ctx.correlation_id.clone(),
             ctx.ip.clone(),
             ctx.user_agent.clone(),
@@ -299,6 +365,11 @@ pub async fn refresh_session(
         .session_store
         .validate(&payload.session_token)
         .ok_or_else(|| AppError::Validation("invalid session".into()))?;
+    if !existing.refreshable {
+        return Err(AppError::Validation(
+            "SSO session requires a fresh sign-in".into(),
+        ));
+    }
     // Reissue a new session for the same principal and revoke the old one.
     state.session_store.revoke(&payload.session_token);
     let session = state
@@ -337,6 +408,20 @@ pub async fn request_password_reset(
     ctx: RequestContext,
     Json(payload): Json<PasswordResetRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    let smtp_cfg = {
+        let guard = state.config.read().await;
+        guard.config.auth.smtp.clone()
+    };
+    let Some(smtp_cfg) = smtp_cfg else {
+        return Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(serde_json::json!({
+                "error": "password_reset_unavailable",
+                "message": "Password reset email is not configured. Contact your administrator."
+            })),
+        ));
+    };
+
     let token = state
         .user_store
         .issue_reset_token(&payload.username)
@@ -355,28 +440,19 @@ pub async fn request_password_reset(
         )
         .await;
 
-    let smtp_cfg = {
-        let guard = state.config.read().await;
-        guard.config.auth.smtp.clone()
-    };
-    if let Some(cfg) = smtp_cfg.as_ref() {
-        if let Err(err) = send_reset_email(cfg, &payload.username, &token).await {
-            tracing::warn!(
-                target: "auth",
-                error = %err,
-                user = %payload.username,
-                "failed to dispatch password reset email"
-            );
-            return Err(err);
-        }
+    if send_reset_email(&smtp_cfg, &payload.username, &token)
+        .await
+        .is_err()
+    {
+        tracing::warn!(target: "auth", "failed to dispatch password reset email");
+        return Err(AppError::Internal(
+            "password reset email could not be dispatched".into(),
+        ));
     }
 
     Ok((
         StatusCode::OK,
-        Json(match smtp_cfg {
-            Some(_) => serde_json::json!({ "status": "email_dispatched" }),
-            None => serde_json::json!({ "reset_token": token }),
-        }),
+        Json(serde_json::json!({ "status": "email_dispatched" })),
     ))
 }
 
@@ -397,7 +473,7 @@ pub async fn confirm_password_reset(
             "auth.password_reset_confirm".into(),
             None,
             "success".into(),
-            serde_json::json!({ "token_prefix": payload.token.chars().take(6).collect::<String>() }),
+            serde_json::json!({}),
             ctx.correlation_id.clone(),
             ctx.ip.clone(),
             ctx.user_agent.clone(),
@@ -499,4 +575,114 @@ async fn send_reset_email(
         .await
         .map_err(|err| AppError::Internal(format!("failed to send reset email: {err}")))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{auth::Role, config::AppConfig};
+
+    #[tokio::test]
+    async fn logout_revokes_session_and_records_outcome_without_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = AppConfig::default();
+        config.database.path = Some(dir.path().join("logout.json").display().to_string());
+        config.database.enable_audit_log = true;
+        let state = AppState::new(config).await;
+        let session = state.session_store.create_session(Principal::User {
+            id: "fixture-user".into(),
+            role: Role {
+                name: "fixture".into(),
+                precedence: 1,
+                permissions: vec![],
+            },
+        });
+
+        let response = logout(
+            State(state.clone()),
+            RequestContext {
+                correlation_id: Some("fixture-request".into()),
+                ip: None,
+                user_agent: None,
+            },
+            Json(LogoutRequest {
+                session_token: session.token.clone(),
+            }),
+        )
+        .await
+        .unwrap()
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(state.session_store.validate(&session.token).is_none());
+        let entry = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if let Some(entry) = state
+                    .audit
+                    .list_audit()
+                    .await
+                    .into_iter()
+                    .find(|entry| entry.action == "auth.logout")
+                {
+                    break entry;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("logout outcome missing from disposable audit store");
+        assert!(
+            !serde_json::to_string(&entry)
+                .unwrap()
+                .contains(session.token.as_str()),
+            "logout audit entry must not contain the session credential"
+        );
+        assert_eq!(entry.actor, "user:fixture-user");
+        assert_eq!(entry.result, "success");
+        assert_eq!(entry.correlation_id.as_deref(), Some("fixture-request"));
+        assert_eq!(entry.details, serde_json::json!({}));
+    }
+
+    #[tokio::test]
+    async fn password_reset_without_mail_is_unavailable_without_issuance() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = AppConfig::default();
+        config.database.path = Some(dir.path().join("reset.json").display().to_string());
+        config.database.enable_audit_log = true;
+        config.auth.smtp = None;
+        let state = AppState::new(config).await;
+        let response = request_password_reset(
+            State(state.clone()),
+            RequestContext {
+                correlation_id: None,
+                ip: None,
+                user_agent: None,
+            },
+            Json(PasswordResetRequest {
+                username: "fixture-user@example.invalid".into(),
+            }),
+        )
+        .await
+        .unwrap()
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let response_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            response_json
+                .get("error")
+                .and_then(serde_json::Value::as_str),
+            Some("password_reset_unavailable")
+        );
+        assert!(response_json.get("reset_token").is_none());
+        assert!(state
+            .audit
+            .list_audit()
+            .await
+            .iter()
+            .all(|entry| entry.action != "auth.password_reset_request"));
+    }
 }

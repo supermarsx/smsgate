@@ -2,7 +2,10 @@
 
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 
-use crate::{auth::user::UserAuth, error::AppError, state::AppState};
+use crate::{
+    auth::{permissions, user::UserAuth, AuthContext},
+    state::AppState,
+};
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, Clone)]
 pub struct ContactRecord {
@@ -11,11 +14,23 @@ pub struct ContactRecord {
     pub name: Option<String>,
 }
 
+fn require_permission(
+    user: &AuthContext,
+    permission: &str,
+) -> Result<(), (StatusCode, &'static str)> {
+    if user.has_permission(permission) {
+        Ok(())
+    } else {
+        Err((StatusCode::FORBIDDEN, "forbidden"))
+    }
+}
+
 /// GET /api/v1/contacts
 pub async fn list_contacts(
-    UserAuth(_user): UserAuth,
+    UserAuth(user): UserAuth,
     State(state): State<AppState>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<impl IntoResponse, (StatusCode, &'static str)> {
+    require_permission(&user, permissions::CONTACTS_READ)?;
     let contacts = state
         .contacts
         .list()
@@ -36,10 +51,11 @@ pub struct ToggleRequest {
 }
 
 pub async fn toggle_contacts(
-    UserAuth(_user): UserAuth,
+    UserAuth(user): UserAuth,
     State(_state): State<AppState>,
     Json(_body): Json<ToggleRequest>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<impl IntoResponse, (StatusCode, &'static str)> {
+    require_permission(&user, permissions::CONTACTS_WRITE)?;
     Ok((
         StatusCode::OK,
         Json(serde_json::json!({ "enabled": _body.enabled })),
@@ -48,17 +64,19 @@ pub async fn toggle_contacts(
 
 /// POST /api/v1/contacts/conflicts/:id/resolve
 pub async fn resolve_conflict(
-    UserAuth(_user): UserAuth,
+    UserAuth(user): UserAuth,
     State(_state): State<AppState>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<impl IntoResponse, (StatusCode, &'static str)> {
+    require_permission(&user, permissions::CONTACTS_WRITE)?;
     Ok((StatusCode::OK, Json(serde_json::json!({ "status": "ok" }))))
 }
 
 /// GET /api/v1/contacts/export
 pub async fn export_contacts(
-    UserAuth(_user): UserAuth,
+    UserAuth(user): UserAuth,
     State(_state): State<AppState>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<impl IntoResponse, (StatusCode, &'static str)> {
+    require_permission(&user, permissions::CONTACTS_READ)?;
     Ok((
         StatusCode::OK,
         (

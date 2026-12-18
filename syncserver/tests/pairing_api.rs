@@ -1,3 +1,5 @@
+mod support;
+
 use axum::{
     body,
     body::Body,
@@ -27,6 +29,7 @@ async fn pairing_issues_device_token_and_ingest_works() {
     let dir = tempfile::tempdir().unwrap();
     config.database.path = Some(dir.path().join("events.json").display().to_string());
     let state = AppState::new(config).await;
+    let admin = support::admin_bearer(&state, "admin-1").await;
     let app = app_with_state(state.clone());
 
     // Create pairing session as admin user.
@@ -37,8 +40,7 @@ async fn pairing_issues_device_token_and_ingest_works() {
                 .uri("/api/v1/pairing/session")
                 .method("POST")
                 .header("content-type", "application/json")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::from("{}"))
                 .unwrap(),
         )

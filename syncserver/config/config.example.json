@@ -44,6 +44,8 @@
           "events.claim",
           "events.verify",
           "events.reject",
+          "contacts.read",
+          "contacts.write",
           "devices.read",
           "devices.write",
           "devices.disable",
@@ -92,8 +94,6 @@
     "session_ttl_secs": 86400,
     "require_admin_totp": true,
     "oauth_issuer": null,
-    "oauth_audience": null,
-    "oauth_hmac_secret": null,
-    "domain_shared_secret": null
+    "oauth_audience": null
   }
 }

@@ -9,7 +9,6 @@ test-all = "test --all-targets"
 [build]
 rustflags = [
     "-C", "debuginfo=0",
-    "-C", "incremental=false"
 ]
 
 [target.aarch64-unknown-linux-gnu]

@@ -74,7 +74,7 @@ Security headers: `next.config.js` sets a conservative CSP, HSTS, X-Frame-Option
       },
       "offlineReset": { "enabled": true },
       "adminDefaults": { "username": "admin", "password": "changeme" },
-      "authModes": { "oauth": true, "simpleSignin": true, "domainSignin": false },
+      "authModes": { "oauth": false, "simpleSignin": true, "domainSignin": false },
       "primaryAuthMode": "simple_signin",
       "localization": {
         "locales": ["en-US", "pt-PT", "es-ES"],

@@ -1,3 +1,5 @@
+mod support;
+
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -35,6 +37,7 @@ async fn transitions_enforce_rules_and_update_state() {
     config.database.path = Some(dir.path().join("events.json").display().to_string());
     let mut state = AppState::new(config).await;
     state.device_auth = DeviceAuthStore::default().with_token("dev-1", "t0k3n");
+    let admin = support::admin_bearer(&state, "admin-1").await;
     let app = app_with_state(state);
 
     // Ingest an event to transition.
@@ -71,8 +74,7 @@ async fn transitions_enforce_rules_and_update_state() {
             Request::builder()
                 .uri("/api/v1/events/evt-claim/claim")
                 .method("POST")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -94,8 +96,7 @@ async fn transitions_enforce_rules_and_update_state() {
             Request::builder()
                 .uri("/api/v1/events/evt-claim/verify")
                 .method("POST")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -117,8 +118,7 @@ async fn transitions_enforce_rules_and_update_state() {
             Request::builder()
                 .uri("/api/v1/events/evt-claim/reject")
                 .method("POST")
-                .header("x-user-id", "admin-1")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )

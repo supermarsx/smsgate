@@ -33,10 +33,11 @@ pub struct ListEventsQuery {
 
 /// GET /api/v1/events
 pub async fn list_events(
-    UserAuth(_user): UserAuth,
+    UserAuth(user): UserAuth,
     State(state): State<AppState>,
     Query(query): Query<ListEventsQuery>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<impl IntoResponse, StatusCode> {
+    require_events_read(&user)?;
     let cfg = state.config.read().await;
     let default_limit = cfg.config.server.ws_snapshot_limit as usize;
     let limit = query
@@ -305,5 +306,13 @@ fn require_permission(user: &crate::auth::AuthContext, perm: &str) -> Result<(),
         Ok(())
     } else {
         Err(AppError::Validation("forbidden".into()))
+    }
+}
+
+pub(crate) fn require_events_read(user: &crate::auth::AuthContext) -> Result<(), StatusCode> {
+    if user.has_permission(permissions::EVENTS_READ) {
+        Ok(())
+    } else {
+        Err(StatusCode::FORBIDDEN)
     }
 }

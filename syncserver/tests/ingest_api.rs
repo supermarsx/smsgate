@@ -1,3 +1,5 @@
+mod support;
+
 use axum::{
     body::Body,
     http::{Request, StatusCode},
@@ -131,6 +133,7 @@ async fn persistence_policy_applies_state_rules() {
     config.ingest.persist_states = vec!["verified".into()];
     let mut state = AppState::new(config).await;
     state.device_auth = DeviceAuthStore::default().with_token("dev-1", "t0k3n");
+    let admin = support::admin_bearer(&state, "admin").await;
     let app = routes::router(state.clone());
 
     let payload = json!({
@@ -182,8 +185,7 @@ async fn persistence_policy_applies_state_rules() {
             Request::builder()
                 .uri("/api/v1/events/evt-policy/verify")
                 .method("POST")
-                .header("x-user-id", "admin")
-                .header("x-user-role", "admin")
+                .header("authorization", admin.as_str())
                 .body(Body::empty())
                 .unwrap(),
         )

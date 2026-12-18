@@ -1,94 +1,49 @@
-//! Simple user auth extractor using headers (placeholder until OAuth/simple_signin are wired).
+//! User authentication backed only by server-issued bearer sessions.
 
 use std::sync::Arc;
 
 use axum::{
     extract::{FromRef, FromRequestParts},
-    http::{request::Parts, StatusCode},
+    http::{request::Parts, HeaderMap, StatusCode},
 };
 
-use crate::auth::{rbac::RbacStore, session::SessionStore, Role};
-use crate::auth::{AuthContext, Principal};
+use crate::auth::{session::SessionStore, AuthContext, Principal};
 
-/// Extractor that reads `x-user-id`, optional `x-user-role`, and optional `x-user-groups`.
+/// An authenticated human principal. Request headers cannot assert a role or identity.
 pub struct UserAuth(pub AuthContext);
 
-impl UserAuth {
-    fn session_from_headers(
-        headers: &axum::http::HeaderMap,
-        sessions: &SessionStore,
-    ) -> Option<AuthContext> {
-        let token = headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .map(|s| s.trim().to_string())?;
-        sessions.validate(&token).map(|sess| AuthContext {
-            principal: sess.principal,
-        })
+pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("Bearer") && !token.is_empty()).then_some(token)
+}
+
+pub(crate) fn authenticate_user(sessions: &SessionStore, token: &str) -> Option<AuthContext> {
+    let session = sessions.validate(token)?;
+    if !matches!(&session.principal, Principal::User { .. }) {
+        return None;
     }
-
-    fn role_from_headers(headers: &axum::http::HeaderMap, rbac: &RbacStore) -> Option<Role> {
-        if let Some(role_name) = headers.get("x-user-role").and_then(|v| v.to_str().ok()) {
-            if let Some(role) = rbac.role_by_name(role_name) {
-                return Some(role);
-            }
-        }
-
-        if let Some(groups) = headers.get("x-user-groups").and_then(|v| v.to_str().ok()) {
-            let parsed = groups
-                .split(',')
-                .filter_map(|g| {
-                    let trimmed = g.trim();
-                    (!trimmed.is_empty()).then(|| trimmed.to_string())
-                })
-                .collect::<Vec<_>>();
-            if let Some(role) = rbac.role_from_groups(&parsed) {
-                return Some(role);
-            }
-        }
-
-        None
-    }
+    Some(AuthContext {
+        principal: session.principal,
+    })
 }
 
 impl<S> FromRequestParts<S> for UserAuth
 where
-    Arc<tokio::sync::RwLock<RbacStore>>: FromRef<S>,
     Arc<SessionStore>: FromRef<S>,
     S: Send + Sync,
 {
-    type Rejection = (StatusCode, String);
+    type Rejection = (StatusCode, &'static str);
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let rbac = Arc::<tokio::sync::RwLock<RbacStore>>::from_ref(state);
         let sessions = Arc::<SessionStore>::from_ref(state);
-
-        if let Some(ctx) = Self::session_from_headers(&parts.headers, &sessions) {
-            return Ok(UserAuth(ctx));
-        }
-
-        let user_id = parts
-            .headers
-            .get("x-user-id")
-            .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| {
-                (
-                    StatusCode::UNAUTHORIZED,
-                    "missing x-user-id header".to_string(),
-                )
-            })?;
-
-        let rbac_guard = rbac.read().await;
-        let role = Self::role_from_headers(&parts.headers, &rbac_guard)
-            .or_else(|| rbac_guard.role_by_name("admin"))
-            .ok_or_else(|| (StatusCode::FORBIDDEN, "no matching role".to_string()))?;
-
-        Ok(UserAuth(AuthContext {
-            principal: Principal::User {
-                id: user_id.to_string(),
-                role,
-            },
-        }))
+        bearer_token(&parts.headers)
+            .and_then(|token| authenticate_user(&sessions, token))
+            .map(Self)
+            .ok_or((StatusCode::UNAUTHORIZED, "missing or invalid session"))
     }
 }
