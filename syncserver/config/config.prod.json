@@ -86,7 +86,7 @@
     "group_mapping": {}
   },
   "auth": {
-    "modes": ["simple_signin", "oauth", "domain_signin"],
+    "modes": ["simple_signin"],
     "password_pepper": null,
     "password_min_length": 14,
     "admin_password_min_length": 18,
@@ -106,9 +106,7 @@
     },
     "session_ttl_secs": 86400,
     "require_admin_totp": true,
-    "oauth_issuer": "https://issuer.example.com/",
-    "oauth_audience": "syncserver-prod",
-    "oauth_hmac_secret": "replace-with-strong-secret",
-    "domain_shared_secret": "replace-with-domain-secret"
+    "oauth_issuer": null,
+    "oauth_audience": null
   }
 }

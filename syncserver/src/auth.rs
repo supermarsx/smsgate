@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 pub mod domain;
-pub mod oauth;
 pub mod rbac;
 pub mod session;
 pub mod user;

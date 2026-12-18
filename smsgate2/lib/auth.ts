@@ -158,12 +158,12 @@ export async function changePassword(payload: {
 export async function loginSimple(
   username: string,
   password: string,
-  _mfaCode?: string
+  mfaCode?: string
 ): Promise<SignInResult & { requiresPasswordChange?: boolean; passwordChangeToken?: string }> {
   try {
     const res = await apiFetch<any>("/api/v1/auth/simple_signin", {
       method: "POST",
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username, password, totp_code: mfaCode || undefined })
     });
     if (res.requiresPasswordChange) {
       return { requiresPasswordChange: true, passwordChangeToken: res.passwordChangeToken };
@@ -182,14 +182,12 @@ export async function loginSimple(
  */
 export async function loginDomain(
   username: string,
-  password: string,
-  domain?: string,
-  _mfaCode?: string
+  password: string
 ): Promise<SignInResult & { requiresPasswordChange?: boolean; passwordChangeToken?: string }> {
   try {
     const res = await apiFetch<any>("/api/v1/auth/domain_signin", {
       method: "POST",
-      body: JSON.stringify({ username, password, domain })
+      body: JSON.stringify({ username, password })
     });
     if (res.requiresPasswordChange) {
       return { requiresPasswordChange: true, passwordChangeToken: res.passwordChangeToken };

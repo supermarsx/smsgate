@@ -22,7 +22,7 @@ fn write_config(path: &Path) {
         "url": "postgres://user:pass@localhost:5432/sync"
       },
       "auth": {
-        "modes": ["oauth", "simple_signin"]
+        "modes": ["simple_signin"]
       }
     }
     "#;
@@ -40,10 +40,6 @@ fn loads_config_from_file_and_env_overrides() {
     env::set_var("SYNC_HOTSTORE", "memory");
     env::set_var("SYNC_DB_ADAPTER", "sqlite");
     env::set_var("SYNC_DB_PATH", "data/test.db");
-    // Required when oauth mode is enabled in the fixture
-    env::set_var("SYNC_OAUTH_ISSUER", "https://issuer.example/");
-    env::set_var("SYNC_OAUTH_AUDIENCE", "sync-audience");
-    env::set_var("SYNC_OAUTH_HMAC_SECRET", "secretkey");
 
     let cfg = AppConfig::load().expect("config loaded");
 
@@ -62,7 +58,7 @@ fn loads_config_from_file_and_env_overrides() {
         .auth
         .modes
         .iter()
-        .any(|mode| matches!(mode, syncserver::config::AuthMode::Oauth)));
+        .any(|mode| matches!(mode, syncserver::config::AuthMode::SimpleSignin)));
 
     // Env overrides applied last.
     assert_eq!(cfg.server.port, 8081);
@@ -79,7 +75,4 @@ fn loads_config_from_file_and_env_overrides() {
     env::remove_var("SYNC_HOTSTORE");
     env::remove_var("SYNC_DB_ADAPTER");
     env::remove_var("SYNC_DB_PATH");
-    env::remove_var("SYNC_OAUTH_ISSUER");
-    env::remove_var("SYNC_OAUTH_AUDIENCE");
-    env::remove_var("SYNC_OAUTH_HMAC_SECRET");
 }

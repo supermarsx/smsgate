@@ -114,8 +114,6 @@
     "session_ttl_secs": 86400,
     "require_admin_totp": false,
     "oauth_issuer": null,
-    "oauth_audience": null,
-    "oauth_hmac_secret": null,
-    "domain_shared_secret": "dev-shared-secret"
+    "oauth_audience": null
   }
 }

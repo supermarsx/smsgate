@@ -206,10 +206,6 @@ pub struct AuthConfig {
     pub oauth_issuer: Option<String>,
     /// OAuth audience/client id expected for ID tokens.
     pub oauth_audience: Option<String>,
-    /// HMAC secret used to validate OAuth ID tokens (HS256).
-    pub oauth_hmac_secret: Option<String>,
-    /// Domain/LDAP stub shared secret for acceptance (placeholder until real bind).
-    pub domain_shared_secret: Option<String>,
 }
 
 /// SMTP configuration for password reset delivery.
@@ -248,8 +244,6 @@ impl Default for AuthConfig {
             require_admin_totp: true,
             oauth_issuer: None,
             oauth_audience: None,
-            oauth_hmac_secret: None,
-            domain_shared_secret: None,
         }
     }
 }
@@ -684,14 +678,6 @@ impl AppConfig {
             self.auth.oauth_audience = Some(aud);
         }
 
-        if let Ok(secret) = env::var("SYNC_DOMAIN_SHARED_SECRET") {
-            self.auth.domain_shared_secret = Some(secret);
-        }
-
-        if let Ok(secret) = env::var("SYNC_OAUTH_HMAC_SECRET") {
-            self.auth.oauth_hmac_secret = Some(secret);
-        }
-
         if let Ok(server) = env::var("SYNC_SMTP_SERVER") {
             let mut smtp = self.auth.smtp.clone().unwrap_or_else(|| SmtpConfig {
                 server: server.clone(),
@@ -788,21 +774,12 @@ impl AppConfig {
             ));
         }
         if self.auth.modes.contains(&AuthMode::Oauth) {
-            if self.auth.oauth_issuer.is_none() {
-                return Err(AppError::Validation(
-                    "auth.oauth_issuer is required when oauth mode is enabled".into(),
-                ));
-            }
-            if self.auth.oauth_audience.is_none() {
-                return Err(AppError::Validation(
-                    "auth.oauth_audience is required when oauth mode is enabled".into(),
-                ));
-            }
-            if self.auth.oauth_hmac_secret.is_none() {
-                return Err(AppError::Validation(
-                    "auth.oauth_hmac_secret is required when oauth mode is enabled".into(),
-                ));
-            }
+            return Err(AppError::Validation(
+                "OIDC sign-in is not available; leave oauth mode disabled".into(),
+            ));
+        }
+        if self.auth.modes.contains(&AuthMode::DomainSignin) {
+            crate::auth::domain::validate_configuration()?;
         }
         if self.auth.admin_password_min_length < self.auth.password_min_length {
             return Err(AppError::Validation(
@@ -1046,12 +1023,6 @@ impl AppConfig {
             }
             if let Some(aud) = auth.oauth_audience.clone() {
                 self.auth.oauth_audience = aud;
-            }
-            if let Some(secret) = auth.oauth_hmac_secret.clone() {
-                self.auth.oauth_hmac_secret = secret;
-            }
-            if let Some(secret) = auth.domain_shared_secret.clone() {
-                self.auth.domain_shared_secret = secret;
             }
             if let Some(smtp) = auth.smtp.clone() {
                 self.auth.smtp = smtp;
@@ -1546,6 +1517,21 @@ pub struct PartialAuthConfig {
     pub require_admin_totp: Option<bool>,
     pub oauth_issuer: Option<Option<String>>,
     pub oauth_audience: Option<Option<String>>,
-    pub oauth_hmac_secret: Option<Option<String>>,
-    pub domain_shared_secret: Option<Option<String>>,
+}
+
+#[cfg(test)]
+mod identity_configuration_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_oauth_configuration_is_not_accepted() {
+        let mut cfg = AppConfig::default();
+        cfg.auth.modes.push(AuthMode::Oauth);
+        cfg.auth.oauth_issuer = Some("https://issuer.example".into());
+        cfg.auth.oauth_audience = Some("fixture".into());
+        let failure = cfg.validate().expect_err("legacy OAuth must fail closed");
+        assert!(failure
+            .to_string()
+            .contains("OIDC sign-in is not available"));
+    }
 }

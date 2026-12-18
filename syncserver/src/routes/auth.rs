@@ -10,7 +10,7 @@ use totp_rs::{Algorithm, Secret, TOTP};
 use tracing;
 
 use crate::{
-    auth::{domain::authenticate_domain, oauth::validate_id_token, Principal},
+    auth::{domain::authenticate_domain, Principal},
     config::AuthMode,
     error::AppError,
     routes::context::RequestContext,
@@ -85,8 +85,7 @@ async fn perform_login(
     ctx: RequestContext,
     payload: LoginRequest,
 ) -> Result<impl IntoResponse, AppError> {
-    let cfg_guard = state.config.read().await;
-    let cfg = cfg_guard.config.clone();
+    let cfg = state.config.read().await.config.clone();
     if !cfg.auth.modes.contains(&payload.mode) {
         let err = AppError::Validation("auth mode disabled".into());
         state
@@ -110,15 +109,7 @@ async fn perform_login(
         return Err(err);
     }
 
-    let login_span = tracing::info_span!(
-        target: "auth",
-        "auth_login",
-        mode = ?payload.mode,
-        identity = %payload.username
-    );
-    let _guard = login_span.enter();
-
-    let attempt = (|| -> Result<(Principal, bool), AppError> {
+    let attempt: Result<(Principal, bool), AppError> = async {
         let mut two_fa_passed = false;
         let principal = match payload.mode {
             AuthMode::SimpleSignin => {
@@ -153,18 +144,13 @@ async fn perform_login(
                     .password
                     .as_deref()
                     .ok_or_else(|| AppError::Validation("password required".into()))?;
-                authenticate_domain(&cfg.auth, &payload.username, password)
+                authenticate_domain(&payload.username, password).await
             }
-            AuthMode::Oauth => {
-                let id_token = payload
-                    .id_token
-                    .as_deref()
-                    .ok_or_else(|| AppError::Validation("id_token required".into()))?;
-                validate_id_token(&cfg.auth, id_token)
-            }
+            AuthMode::Oauth => Err(AppError::Validation("OIDC sign-in is not available".into())),
         }?;
         Ok((principal, two_fa_passed))
-    })();
+    }
+    .await;
 
     let (principal, two_fa_passed) = match attempt {
         Ok(ok) => ok,
@@ -205,14 +191,11 @@ async fn perform_login(
             return Err(err);
         }
     };
-    drop(cfg_guard);
-
     let session = state.session_store.create_session(principal.clone());
     let actor = principal_actor(&principal);
     tracing::info!(
         target: "auth",
         actor = %actor,
-        session = %session.token,
         "login succeeded"
     );
     state
