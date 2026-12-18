@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: sdkmanager "platforms;android-37"
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37"'
       - name: Compile Android, lint, test and package unsigned debug APK
         run: bash ./gradlew --no-daemon :app:compileDebugSources :app:lintDebug :app:testDebugUnitTest :app:assembleDebug
       - name: Verify Kotlin formatting
