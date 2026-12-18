@@ -10,7 +10,12 @@ After the owner approves or supplies the private
 `.github/workflows/ios-registered-devices.yml`, with both scripts in
 `scripts/`. Protect `main`, require review for all modifications and require
 an independent reviewer (prevent self-review) on the `ios-release-testing`
-environment, restricted to protected `main`. Limit repository read access to
+environment, limited to protected branches (the workflow itself permits only `main`).
+Private-repository required reviewers need a supported GitHub Enterprise plan;
+GitHub Free, Pro and Team do not provide this protection in private repos.
+The workflow checks those protections live and stops before signing if absent.
+If the feature is not available, use Xcode Release Testing on a controlled Mac
+and distribute directly via an approved private channel instead. Limit repository read access to
 people who may retrieve signing artifacts. No public release, TestFlight, or
 App Store Connect upload is configured. Do not copy the exported IPA to a
 public location or change repository visibility while an artifact is retained.
