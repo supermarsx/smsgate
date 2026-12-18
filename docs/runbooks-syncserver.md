@@ -22,8 +22,9 @@ into CI logs or diagnostic fixtures.
 
 ## Redis outage fallback and recovery
 - **Detect**: `/readyz` exposes `hot_store` = pending. WS clients also receive `Degraded` notice.
-- **Fallback behavior**: server auto-falls back to in-memory hot store; events continue to flow but paging history resets to in-memory retention.
-- **During outage**: keep syncserver up; do NOT restart unless necessary to avoid dropping in-memory events. Monitor `syncserver_ws_connections` and `syncserver_http_requests_total` to ensure traffic is still flowing.
+- **Fallback at startup only**: if Redis cannot be initialized at startup, the service can choose the in-memory store. An already-running server does not switch stores when Redis becomes unavailable.
+- **Do not treat ingest success as a recovery check**: the current Redis hot-store append path can discard storage errors while the server still accepts and broadcasts an event. Verify the expected synthetic event on reconnect and in the selected store.
+- **During outage**: keep syncserver up if it started with the memory fallback; restarting it discards in-memory events. For a Redis-backed instance, investigate storage before relying on live traffic or HTTP success counts.
 - **Recovery**:
   1. Restore Redis availability.
   2. Restart syncserver (or roll a deploy) to rebind Redis. `/readyz` should show `hot_store=ok`.
