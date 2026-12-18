@@ -54,11 +54,10 @@ class OutboxRecoveryTest {
                 val dao = database.outboundMessageDao()
                 assertEquals(1, dao.requeueInterrupted(OutboundMessageStatus.SENDING, OutboundMessageStatus.QUEUED, 1))
                 assertEquals(0, dao.requeueInterrupted(OutboundMessageStatus.SENDING, OutboundMessageStatus.QUEUED, 1))
-                assertEquals(listOf(later.copy(status = OutboundMessageStatus.QUEUED)), dao.loadByStatus(OutboundMessageStatus.QUEUED, 10))
-                assertEquals(
-                    listOf(acked, interrupted.copy(status = OutboundMessageStatus.ACKED)),
-                    dao.loadByStatus(OutboundMessageStatus.ACKED, 10)
-                )
+                val remaining = later.copy(status = OutboundMessageStatus.QUEUED)
+                val recoveredAndAcked = interrupted.copy(status = OutboundMessageStatus.ACKED)
+                assertEquals(listOf(remaining), dao.loadByStatus(OutboundMessageStatus.QUEUED, 10))
+                assertEquals(listOf(acked, recoveredAndAcked), dao.loadByStatus(OutboundMessageStatus.ACKED, 10))
             }
         } finally {
             context.deleteDatabase(name)
