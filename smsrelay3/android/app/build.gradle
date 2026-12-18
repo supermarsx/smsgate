@@ -34,11 +34,7 @@ if (!propList("splits.density").isEmpty()) {
 
 android {
     namespace = "com.smsrelay3"
-    compileSdk {
-        version = release(rootProject.ext.compileSdkVersion) {
-            it.minorApiLevel = 1
-        }
-    }
+    compileSdkVersion rootProject.ext.compileSdkVersion
 
     defaultConfig {
         applicationId "com.smsrelay3"
