@@ -26,9 +26,9 @@ class SettingsFragment : PreferenceFragmentCompat() {
         inflater: android.view.LayoutInflater,
         container: android.view.ViewGroup?,
         savedInstanceState: Bundle?
-    ): View? {
+    ): View {
         val view = super.onCreateView(inflater, container, savedInstanceState)
-        view?.setBackgroundColor(Color.TRANSPARENT)
+        view.setBackgroundColor(Color.TRANSPARENT)
         return view
     }
 
