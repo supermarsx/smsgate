@@ -93,6 +93,19 @@ jobs:
       - name: Unit tests
         working-directory: smsrelay3/android
         run: ./gradlew :app:testDebugUnitTest
+      - name: Verify the outbox recovery fixture ran
+        working-directory: smsrelay3/android
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          report = "app/build/test-results/testDebugUnitTest/TEST-com.smsrelay3.sync.OutboxRecoveryTest.xml"
+          suite = ET.parse(report).getroot()
+          tests = suite.findall("testcase")
+          assert len(tests) == 1, len(tests)
+          for result in ("failures", "errors", "skipped"):
+              assert suite.attrib[result] == "0", f"{result}: {suite.attrib[result]}"
+          print(f"Room outbox recovery: {len(tests)} passed; {tests[0].attrib['name']}")
+          PY
 
   build:
     runs-on: ubuntu-latest
