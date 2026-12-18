@@ -26,6 +26,12 @@ def propList = { key ->
         .findAll { it }
 }
 
+// AGP 9 removed density-split APK generation. Do not ignore a legacy packaging
+// option: callers should use bundleRelease and bundletool for density splitting.
+if (!propList("splits.density").isEmpty()) {
+    throw new GradleException("splits.density is not supported by AGP 9; build an app bundle for density splitting")
+}
+
 android {
     namespace = "com.smsrelay3"
     compileSdkVersion rootProject.ext.compileSdkVersion
@@ -80,14 +86,6 @@ android {
             reset()
             if (!abis.isEmpty()) {
                 include(*abis)
-            }
-        }
-        density {
-            def densities = propList("splits.density")
-            enable !densities.isEmpty()
-            reset()
-            if (!densities.isEmpty()) {
-                include(*densities)
             }
         }
     }
