@@ -1,5 +1,6 @@
 """Loopback-only syncserver smoke with synthetic messages and disposable sessions."""
 import argparse
+from contextlib import contextmanager
 import asyncio
 import datetime as dt
 import json
@@ -124,6 +125,46 @@ async def measure(base,wbase,secret,run_redis_overlap=False):
     print('Client ingest start through matching WS receive (includes HTTP response): P50 {:.2f} ms, P95 {:.2f} ms, P99 {:.2f} ms'.format(
         statistics.median(times),times[math.ceil(0.95*len(times))-1],times[math.ceil(0.99*len(times))-1]))
 
+@contextmanager
+def running_fixture_server(server, d, cfg_path, base):
+    with open(d/'server.log','ab') as log:
+        proc=subprocess.Popen([server],cwd=d,
+            env={'SYNC_CONFIG_PATH':str(cfg_path),'RUST_LOG':'warn','PATH':os.defpath},
+            stdout=log,stderr=log)
+        try:
+            for _ in range(70):
+                assert proc.poll() is None,'local fixture server exited before readiness'
+                try:
+                    request(base,'/healthz')
+                    break
+                except urllib.error.URLError:
+                    time.sleep(.1)
+            else:
+                raise AssertionError('local fixture server did not become ready')
+            yield
+        finally:
+            proc.terminate()
+            try: proc.wait(timeout=3)
+            except subprocess.TimeoutExpired: proc.kill();proc.wait()
+
+
+async def verify_app_restart(base, wbase, secret):
+    operator=request(base,'/api/v1/auth/login',body={
+        'mode':'simple_signin','username':'fixture-operator@example.invalid',
+        'password':secret})['session_token']
+    options=dict(additional_headers={'Authorization': 'Bearer '+operator},proxy=None,open_timeout=3)
+    async with websockets.connect(wbase,**options) as ws:
+        await read_kind(ws,'WELCOME')
+        snapshot=await read_kind(ws,'SNAPSHOT')
+    visible=snapshot['events']
+    assert sum(row['id']=='fixture-ck' and row['state']=='claimed' for row in visible)==1
+    for i in range(64,76):
+        label=chr(ord('a')+i//26)+chr(ord('a')+i%26)
+        assert sum(row['id']=='fixture-'+label and
+                   row['content']=='Synthetic delivery marker '+label for row in visible)==1
+    print('After restarting only the fixture server, Redis-backed WebSocket snapshot retained the claim and all twelve overlapping deliveries.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--server-binary', required=True, type=Path,
@@ -162,25 +203,11 @@ def main():
         cfg_path=d/'fixture.json'
         with open(cfg_path,'x',opener=lambda p,f:os.open(p,f,0o600)) as f: json.dump(cfg,f)
         base=f'http://127.0.0.1:{port}'
-        with open(d/'server.log','wb') as log:
-            proc=subprocess.Popen([server],cwd=d,
-                env={'SYNC_CONFIG_PATH':str(cfg_path),'RUST_LOG':'warn','PATH':os.defpath},
-                stdout=log,stderr=log)
-            try:
-                for _ in range(70):
-                    assert proc.poll() is None,'local server exited before readiness'
-                    try:
-                        request(base,'/healthz')
-                        break
-                    except urllib.error.URLError:
-                        time.sleep(.1)
-                else:
-                    raise AssertionError('local server did not become ready')
-                asyncio.run(measure(base,f'ws://127.0.0.1:{port}/api/v1/ws',secret,
-                                    run_redis_overlap=args.redis_local_port is not None))
-            finally:
-                proc.terminate()
-                try: proc.wait(timeout=3)
-                except subprocess.TimeoutExpired: proc.kill();proc.wait()
+        wbase=f'ws://127.0.0.1:{port}/api/v1/ws'
+        with running_fixture_server(server, d, cfg_path, base):
+            asyncio.run(measure(base,wbase,secret,run_redis_overlap=args.redis_local_port is not None))
+        if args.redis_local_port is not None:
+            with running_fixture_server(server, d, cfg_path, base):
+                asyncio.run(verify_app_restart(base,wbase,secret))
 
 if __name__=='__main__': main()
