@@ -4,7 +4,7 @@
  * @fileoverview Dashboard streaming view for events, presence, and metrics.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProtectedShell } from "../../components/protected-shell";
 import { useSession } from "../../components/session-provider";
 import { formatLatency, WsClient } from "../../lib/ws";
@@ -15,6 +15,7 @@ import { useStatus } from "../../components/status-context";
 import { getTranslations, useLocale } from "../../lib/i18n";
 import { mapWsErrorKey } from "../../lib/status";
 import { appConfig } from "../../lib/config";
+import { useClock } from "../../lib/use-clock";
 
 /**
  * Dashboard streaming view: realtime events feed, presence, and metrics.
@@ -25,6 +26,7 @@ export default function DashboardPage() {
   const { refresh: refreshConfig } = useConfig();
   const { setStatus, addLog } = useStatus();
   const locale = useLocale();
+  const now = useClock();
   const addLogRef = useRef(addLog);
   const setStatusRef = useRef(setStatus);
   useEffect(() => {
@@ -61,10 +63,10 @@ export default function DashboardPage() {
   const orderedEvents = useMemo(() => {
     const filtered = filterNumber === "__all__" ? events : events.filter((ev) => ev.number === filterNumber);
     const cutoff =
-      timeRange === "1h" ? Date.now() - 60 * 60 * 1000 : timeRange === "24h" ? Date.now() - 24 * 60 * 60 * 1000 : null;
+      now && timeRange !== "all" ? now - (timeRange === "1h" ? 1 : 24) * 60 * 60 * 1000 : null;
     const timeFiltered = cutoff ? filtered.filter((ev) => Date.parse(ev.createdAt) >= cutoff) : filtered;
     return timeFiltered.slice().sort((a, b) => (a.createdAt > b.createdAt ? -1 : 1));
-  }, [events, filterNumber, timeRange]);
+  }, [events, filterNumber, now, timeRange]);
 
   useEffect(() => {
     if (!session || !realtimeAllowed) return;
@@ -109,20 +111,6 @@ export default function DashboardPage() {
   }, [realtimeAllowed, session, t]);
 
   useEffect(() => {
-    const target = scrollRef.current;
-    if (!target) return;
-    const el = target;
-    function onScroll() {
-      if (loadingPage || !hasMore) return;
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      if (nearBottom) loadOlder();
-    }
-    el.addEventListener("scroll", onScroll);
-    return () => el.removeEventListener("scroll", onScroll);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadingPage, hasMore, orderedEvents]);
-
-  useEffect(() => {
     try {
       const raw = window.localStorage.getItem(SNAPSHOT_KEY);
       if (!raw) return;
@@ -142,7 +130,7 @@ export default function DashboardPage() {
     }
   }, [events, presence]);
 
-  async function loadOlder() {
+  const loadOlder = useCallback(async () => {
     if (!session) return;
     if (loadingPage) return;
     setLoadingPage(true);
@@ -161,7 +149,20 @@ export default function DashboardPage() {
     } finally {
       setLoadingPage(false);
     }
-  }
+  }, [connected, loadingPage, orderedEvents, session, t]);
+
+  useEffect(() => {
+    const target = scrollRef.current;
+    if (!target) return;
+    const el = target;
+    function onScroll() {
+      if (loadingPage || !hasMore) return;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      if (nearBottom) loadOlder();
+    }
+    el.addEventListener("scroll", onScroll);
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [hasMore, loadOlder, loadingPage]);
 
   async function handleStateChange(id: string, state: "claimed" | "verified" | "rejected") {
     if (!session) return;

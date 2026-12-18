@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM oven/bun:1 AS deps
+FROM oven/bun:1.4.5 AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -9,7 +9,7 @@ RUN bun install --frozen-lockfile
 COPY . .
 RUN bun --bun next build
 
-FROM oven/bun:1 AS runner
+FROM oven/bun:1.4.5 AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 

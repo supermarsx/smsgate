@@ -99,7 +99,12 @@ export default function ContactsPage() {
     if (!safeSession) return;
     setError(null);
     setLoading(true);
-    const conflictId = conflict.id ?? conflict.conflictId ?? conflict.number ?? String(Math.random());
+    const conflictId = conflict.id ?? conflict.conflictId ?? conflict.number;
+    if (conflictId == null) {
+      setError(t("contactConflictMissingId", "This conflict has no identifier."));
+      setLoading(false);
+      return;
+    }
     try {
       await resolveContactConflict(safeSession, conflictId, resolution);
       await handleRefresh();
