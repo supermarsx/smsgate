@@ -18,3 +18,12 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
       - run: cargo +1.100.1 test --all-targets --locked
       - run: cargo +1.100.1 clippy --all-targets --locked -- -D warnings
+      - name: Check formatting
+        run: cargo +1.100.1 fmt -- --check
+      - name: Build locked release container
+        run: docker build . -t smsgate-syncserver:dependency-check
+      - name: Capture any required formatting changes
+        if: failure()
+        run: |
+          cargo +1.100.1 fmt
+          git diff --binary -- src tests | gzip -n | base64 -w 120

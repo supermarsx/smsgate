@@ -13,11 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libs
 # Cache dependencies first.
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
-RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --release && rm -rf src
+RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --release --locked && rm -rf src
 
 # Copy full source and rebuild.
 COPY . .
-RUN cargo build --release
+RUN cargo build --release --locked
 
 ##
 # Runtime image: slim Debian with non-root user.
