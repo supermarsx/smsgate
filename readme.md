@@ -16,7 +16,7 @@ This monorepo contains the **new three-part stack** for realtime SMS verificatio
 - **syncserver** (Rust/Axum): core realtime service. Handles pairing, device auth, ingest, presence, WS fanout, admin REST, config plane, audit/login logs, and persistence.
 - **smsgate2** (Next.js 16): web dashboard + admin console. Uses WS-first realtime feed plus REST for admin tables and config editing.
 
-Specs live under `docs/spec-*.md`.
+Start with the [architecture map](docs/architecture.md) and the [release and package guide](docs/release-guide.md). Detailed specs live under `docs/spec-*.md`.
 
 ## Main specification/features (current stack)
 
