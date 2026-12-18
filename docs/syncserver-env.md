@@ -38,9 +38,7 @@ Docker Compose defaults set `SYNC_PORT=4000`, point Redis/DB to local compose se
 ## LDAP / Active Directory (staged)
 
 Use `SYNC_AUTH_MODES=simple_signin,domain_signin`. The external mode cannot
-start without valid connection settings. Do not configure `oauth` on this
-build: the earlier shared-secret token prototype was removed, and the OIDC
-Authorization Code + PKCE flow is not yet implemented.
+start without valid connection settings. LDAP and OIDC are independent modes.
 
 - `SYNC_LDAP_URL`: verified TLS endpoint, e.g. `ldaps://directory.example:636`.
   Install the directory's CA in the syncserver OS trust store. Plain LDAP,
@@ -61,3 +59,37 @@ Authorization Code + PKCE flow is not yet implemented.
 Do not deploy the staged login until bearer-only authentication and per-route
 permissions have been independently verified on the same revision. Test
 against an approved representative directory before claiming AD compatibility.
+
+
+## OpenID Connect SSO (staged)
+
+Keep local login available as an administrative recovery path. Enable
+`oauth` in `SYNC_AUTH_MODES` only after deploying the bearer-only
+authorization and route-permission prerequisites on the same revision.
+
+For a **confidential web client** at the identity provider, register the
+dashboard's HTTPS `/login` page as an exact redirect URI. Use authorization
+code, S256 PKCE, and RS256 ID token signing. Set:
+
+- `SYNC_OIDC_ISSUER`: the exact HTTPS OIDC issuer (including tenant path, if
+  the provider uses one). Its authorization, token and JWKS endpoints must
+  be on the issuer origin. Discovery and token exchange never follow redirects.
+- `SYNC_OIDC_CLIENT_ID` and `SYNC_OIDC_CLIENT_SECRET`: the registered app's
+  credentials. The secret is backend-only. The provider can advertise HTTP
+  Basic or request-body client authentication.
+- `SYNC_OIDC_REDIRECT_URI`: the exact registered callback, for example
+  `https://dashboard.example/login`. The client cannot choose a redirect.
+- `SYNC_OIDC_ALLOWED_SUBJECTS`: comma-separated **exact OIDC subject (sub)**
+  values for this issuer/client. Human email, display name, arbitrary group
+  claims and roles asserted by the browser do not grant access. A match grants
+  the fixed non-admin operator role; all other subjects are denied.
+- `SYNC_OIDC_CA_PEM_FILE` (optional): a readable PEM root for an internal IdP.
+  It adds a trust anchor; it does not turn off hostname or certificate checks.
+
+The dashboard API base must use HTTPS. Prefer proxying `/api/v1` on the same origin as the dashboard. Transactions expire after five minutes
+and are single-use; the start and callback must reach the same server instance.
+An application session cannot outlive the ID token or one hour, whichever comes
+first, and a fresh provider sign-in is required rather than refresh. Nothing
+requests an offline token or sends IdP tokens to the browser. SAML and nested
+group/role mapping are not part of this implementation. Test the desired
+provider and its tenant settings before rollout.

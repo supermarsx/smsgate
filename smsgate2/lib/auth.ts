@@ -37,7 +37,7 @@ export type Session = {
 };
 
 const STORAGE_KEY = "smsgate2_session_v1";
-const CODE_VERIFIER_KEY = "smsgate2_pkce_verifier";
+const OIDC_TRANSACTION_KEY = "smsgate2_oidc_transaction";
 
 type SignInResult = { session?: Session; requires2fa?: boolean; error?: string };
 type PasswordChangeResult = {
@@ -255,81 +255,58 @@ function normalizeSession(res: any, mode: SessionUser["authMode"]): Session | un
   return undefined;
 }
 
-/**
- * Build the OAuth authorization URL with PKCE challenge and persisted verifier.
- * @param redirectUri Where the IdP should return the user.
- * @param clientId OAuth client identifier (defaults to smsgate2-ui).
- * @returns Fully-qualified authorization URL.
- */
-export async function buildOAuthAuthorizeUrl(redirectUri: string, clientId = "smsgate2-ui"): Promise<string> {
-  const state = crypto.randomUUID();
-  const verifier = generateCodeVerifier();
-  const challenge = await generateCodeChallenge(verifier);
-  window.localStorage.setItem(CODE_VERIFIER_KEY, verifier);
+type OidcStartResult = {
+  authorizationUrl: string;
+  state: string;
+  browserProof: string;
+};
 
-  const url = new URL("/auth/oauth/authorize", appConfig.apiBaseUrl);
-  url.searchParams.set("client_id", clientId);
-  url.searchParams.set("redirect_uri", redirectUri);
-  url.searchParams.set("response_type", "code");
-  url.searchParams.set("scope", "openid profile email offline_access");
-  url.searchParams.set("state", state);
-  url.searchParams.set("code_challenge", challenge);
-  url.searchParams.set("code_challenge_method", "S256");
+function ensureSecureSsoServer(): void {
+  const api = new URL(appConfig.apiBaseUrl);
+  if (api.protocol !== "https:" || api.username || api.password) {
+    throw new Error("SSO requires an HTTPS API endpoint");
+  }
+}
+
+/** Ask syncserver for its pinned provider URL and bind the transaction to this tab. */
+export async function buildOAuthAuthorizeUrl(): Promise<string> {
+  ensureSecureSsoServer();
+  discardOAuthTransaction();
+  const result = await apiFetch<OidcStartResult>("/auth/oauth/start", { method: "POST" });
+  const url = new URL(result.authorizationUrl);
+  if (url.protocol !== "https:" || url.username || url.password || !result.state || !result.browserProof) {
+    throw new Error("Invalid SSO transaction");
+  }
+  window.sessionStorage.setItem(OIDC_TRANSACTION_KEY, JSON.stringify({
+    state: result.state,
+    browserProof: result.browserProof
+  }));
   return url.toString();
 }
 
-/**
- * Exchange an OAuth code for a session using the stored PKCE verifier.
- * @returns Session when exchange succeeds, otherwise null/throws.
- */
-export async function exchangeOAuthCode(code: string, redirectUri: string): Promise<Session | null> {
-  const verifier = window.localStorage.getItem(CODE_VERIFIER_KEY);
-  if (!verifier) throw new Error("Missing PKCE verifier");
-  try {
-    const data = await apiFetch<{ session: Session }>("/auth/oauth/callback", {
-      method: "POST",
-      body: JSON.stringify({ code, redirectUri, codeVerifier: verifier })
-    });
-    if (data.session) saveSession(data.session, true);
-    window.localStorage.removeItem(CODE_VERIFIER_KEY);
-    return data.session;
-  } catch (err) {
-    throw new Error((err as Error).message);
-  }
+export function discardOAuthTransaction(): void {
+  window.sessionStorage.removeItem(OIDC_TRANSACTION_KEY);
 }
 
-/**
- * Create a random hex PKCE verifier.
- * @returns PKCE verifier string.
- */
-function generateCodeVerifier(): string {
-  const array = crypto.getRandomValues(new Uint8Array(32));
-  return Array.from(array, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-/**
- * Compute the PKCE S256 challenge for a verifier.
- * @returns URL-safe base64 encoded SHA-256 hash.
- */
-async function generateCodeChallenge(verifier: string): Promise<string> {
-  const data = new TextEncoder().encode(verifier);
-  if (crypto?.subtle && typeof crypto.subtle.digest === "function") {
-    const buffer = await crypto.subtle.digest("SHA-256", data);
-    return base64UrlEncode(new Uint8Array(buffer));
+/** Send the one-use code and the tab's matching private proof to syncserver. */
+export async function exchangeOAuthCode(code: string, state: string): Promise<Session | null> {
+  ensureSecureSsoServer();
+  const stored = window.sessionStorage.getItem(OIDC_TRANSACTION_KEY);
+  discardOAuthTransaction();
+  if (!stored) throw new Error("Missing SSO transaction");
+  const pending = JSON.parse(stored) as Pick<OidcStartResult, "state" | "browserProof">;
+  if (!state || state !== pending.state || !pending.browserProof) {
+    throw new Error("SSO state mismatch");
   }
-  throw new Error("Unable to generate PKCE challenge");
-}
-
-/**
- * Convert bytes to URL-safe base64 string.
- * @returns URL-safe base64.
- */
-function base64UrlEncode(bytes: Uint8Array): string {
-  let str = "";
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    str += String.fromCharCode(bytes[i]);
-  }
-  return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const data = await apiFetch<unknown>("/auth/oauth/callback", {
+    method: "POST",
+    body: JSON.stringify({ code, state, browserProof: pending.browserProof })
+  });
+  const session = normalizeSession(data, "oauth");
+  if (!session) return null;
+  const sso = { ...session, refreshToken: undefined };
+  saveSession(sso, false);
+  return sso;
 }
 
 /**

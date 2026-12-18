@@ -16,6 +16,7 @@ pub struct Session {
     pub principal: Principal,
     /// Expiration timestamp.
     pub expires_at: DateTime<Utc>,
+    pub(crate) refreshable: bool,
 }
 
 /// In-memory session store keyed by random bearer tokens.
@@ -36,11 +37,33 @@ impl SessionStore {
 
     /// Create and store a new session for the principal.
     pub fn create_session(&self, principal: Principal) -> Session {
+        self.insert(principal, Utc::now() + self.ttl, true)
+    }
+
+    /// Issue a bounded application session without allowing refresh of an old IdP decision.
+    pub(crate) fn create_sso_session(
+        &self,
+        principal: Principal,
+        valid_until: DateTime<Utc>,
+    ) -> Session {
+        let now = Utc::now();
+        self.sessions.retain(|_, session| session.expires_at > now);
+        let expires_at = (now + self.ttl.min(Duration::hours(1))).min(valid_until);
+        self.insert(principal, expires_at, false)
+    }
+
+    fn insert(
+        &self,
+        principal: Principal,
+        expires_at: DateTime<Utc>,
+        refreshable: bool,
+    ) -> Session {
         let token = generate_token();
         let session = Session {
             token: token.clone(),
             principal,
-            expires_at: Utc::now() + self.ttl,
+            expires_at,
+            refreshable,
         };
         self.sessions.insert(token.clone(), session.clone());
         session

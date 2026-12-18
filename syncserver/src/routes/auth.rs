@@ -1,6 +1,11 @@
 //! Authentication endpoints for simple_signin, domain_signin, and OAuth callbacks.
 
-use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
+use axum::{
+    extract::State,
+    http::{header, StatusCode},
+    response::IntoResponse,
+    Json,
+};
 use lettre::{
     message::Mailbox, transport::smtp::authentication::Credentials, AsyncSmtpTransport,
     AsyncTransport, Message, Tokio1Executor,
@@ -10,7 +15,7 @@ use totp_rs::{Algorithm, Secret, TOTP};
 use tracing;
 
 use crate::{
-    auth::{domain::authenticate_domain, Principal},
+    auth::{domain::authenticate_domain, oauth, Principal},
     config::{AuthMode, UiAuthModes},
     error::AppError,
     routes::context::RequestContext,
@@ -56,10 +61,77 @@ pub async fn available_modes(State(state): State<AppState>) -> Json<serde_json::
     let cfg = state.config.read().await;
     let modes = &cfg.config.auth.modes;
     Json(serde_json::json!({"authModes": UiAuthModes {
-        oauth: false,
+        oauth: modes.contains(&AuthMode::Oauth),
         simple_signin: modes.contains(&AuthMode::SimpleSignin),
         domain_signin: modes.contains(&AuthMode::DomainSignin),
     }}))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OidcCallback {
+    code: String,
+    state: String,
+    browser_proof: String,
+}
+
+async fn require_oidc_enabled(state: &AppState) -> Result<(), AppError> {
+    if !state
+        .config
+        .read()
+        .await
+        .config
+        .auth
+        .modes
+        .contains(&AuthMode::Oauth)
+    {
+        return Err(AppError::Validation("SSO sign-in is disabled".into()));
+    }
+    Ok(())
+}
+
+pub async fn start_oidc(State(state): State<AppState>) -> Result<impl IntoResponse, AppError> {
+    require_oidc_enabled(&state).await?;
+    let request = oauth::begin().await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(request)))
+}
+
+pub async fn finish_oidc(
+    State(state): State<AppState>,
+    ctx: RequestContext,
+    Json(payload): Json<OidcCallback>,
+) -> Result<impl IntoResponse, AppError> {
+    require_oidc_enabled(&state).await?;
+    let (principal, valid_until) =
+        oauth::finish(payload.code, &payload.state, &payload.browser_proof).await?;
+    require_oidc_enabled(&state).await?;
+    let Principal::User { id, .. } = &principal else {
+        return Err(AppError::Internal("unexpected SSO principal".into()));
+    };
+    let session = state
+        .session_store
+        .create_sso_session(principal.clone(), valid_until);
+    state
+        .audit
+        .log_login(
+            id.clone(),
+            AuthMode::Oauth,
+            "success".into(),
+            ctx.ip.unwrap_or_else(|| "unknown".into()),
+            ctx.user_agent,
+            false,
+            ctx.correlation_id,
+        )
+        .await;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(LoginResponse {
+            session_token: session.token,
+            user_id: id.clone(),
+            role: principal_role(&principal),
+            expires_at: session.expires_at.to_rfc3339(),
+        }),
+    ))
 }
 
 /// POST /api/v1/auth/login
@@ -293,6 +365,11 @@ pub async fn refresh_session(
         .session_store
         .validate(&payload.session_token)
         .ok_or_else(|| AppError::Validation("invalid session".into()))?;
+    if !existing.refreshable {
+        return Err(AppError::Validation(
+            "SSO session requires a fresh sign-in".into(),
+        ));
+    }
     // Reissue a new session for the same principal and revoke the old one.
     state.session_store.revoke(&payload.session_token);
     let session = state

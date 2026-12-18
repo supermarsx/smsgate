@@ -45,6 +45,14 @@ pub fn router(state: AppState) -> Router {
             "/api/v1/config/public-auth-modes",
             get(auth::available_modes),
         )
+        .route(
+            "/api/v1/auth/oauth/start",
+            axum::routing::post(auth::start_oidc),
+        )
+        .route(
+            "/api/v1/auth/oauth/callback",
+            axum::routing::post(auth::finish_oidc),
+        )
         .route("/api/v1/auth/login", axum::routing::post(auth::login))
         .route(
             "/api/v1/auth/simple_signin",

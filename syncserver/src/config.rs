@@ -774,9 +774,7 @@ impl AppConfig {
             ));
         }
         if self.auth.modes.contains(&AuthMode::Oauth) {
-            return Err(AppError::Validation(
-                "OIDC sign-in is not available; leave oauth mode disabled".into(),
-            ));
+            crate::auth::oauth::validate_configuration()?;
         }
         if self.auth.modes.contains(&AuthMode::DomainSignin) {
             crate::auth::domain::validate_configuration()?;
@@ -1530,8 +1528,6 @@ mod identity_configuration_tests {
         cfg.auth.oauth_issuer = Some("https://issuer.example".into());
         cfg.auth.oauth_audience = Some("fixture".into());
         let failure = cfg.validate().expect_err("legacy OAuth must fail closed");
-        assert!(failure
-            .to_string()
-            .contains("OIDC sign-in is not available"));
+        assert!(failure.to_string().contains("SSO sign-in is unavailable"));
     }
 }

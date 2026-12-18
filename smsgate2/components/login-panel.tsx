@@ -91,8 +91,7 @@ export function LoginPanel({ onLogin }: Props) {
   }
 
   async function startOAuth() {
-    const redirectUri = window.location.origin + "/login/oauth/callback";
-    const url = await buildOAuthAuthorizeUrl(redirectUri);
+    const url = await buildOAuthAuthorizeUrl();
     window.location.href = url;
   }
 
