@@ -16,13 +16,13 @@ use tower::ServiceExt;
 fn app_with_state(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/ingest", post(ingest::ingest))
-        .route("/api/v1/events/:event_id/claim", post(events::claim_event))
+        .route("/api/v1/events/{event_id}/claim", post(events::claim_event))
         .route(
-            "/api/v1/events/:event_id/verify",
+            "/api/v1/events/{event_id}/verify",
             post(events::verify_event),
         )
         .route(
-            "/api/v1/events/:event_id/reject",
+            "/api/v1/events/{event_id}/reject",
             post(events::reject_event),
         )
         .with_state(state)
