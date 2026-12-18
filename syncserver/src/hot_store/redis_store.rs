@@ -8,7 +8,7 @@ use redis::{aio::ConnectionManager, AsyncCommands};
 
 use crate::domain::SmsEvent;
 
-use super::HotStore;
+use super::{HotStore, HotStoreWriteError};
 
 /// Redis-backed hot store with simple list-based ring buffer per org (single org for now).
 pub struct RedisHotStore {
@@ -41,17 +41,31 @@ impl RedisHotStore {
 #[async_trait]
 impl HotStore for RedisHotStore {
     async fn append_event(&self, event: SmsEvent) {
-        let payload =
-            serde_json::to_string(&event).expect("event serialization should not fail at runtime");
+        let _ = self.try_append_event(event).await;
+    }
+
+    async fn try_append_event(&self, event: SmsEvent) -> Result<(), HotStoreWriteError> {
+        let payload = serde_json::to_string(&event).map_err(|_| HotStoreWriteError)?;
+        let last = isize::try_from(self.capacity)
+            .ok()
+            .and_then(|capacity| capacity.checked_sub(1))
+            .filter(|last| *last >= 0)
+            .ok_or(HotStoreWriteError)?;
         let mut conn = self.client.clone();
-        let _: () = conn
-            .lpush(&self.list_key, payload)
+        redis::pipe()
+            .atomic()
+            .cmd("LPUSH")
+            .arg(&self.list_key)
+            .arg(payload)
+            .ignore()
+            .cmd("LTRIM")
+            .arg(&self.list_key)
+            .arg(0)
+            .arg(last)
+            .ignore()
+            .query_async::<()>(&mut conn)
             .await
-            .unwrap_or_default();
-        let _: () = conn
-            .ltrim(&self.list_key, 0, (self.capacity as isize) - 1)
-            .await
-            .unwrap_or_default();
+            .map_err(|_| HotStoreWriteError)
     }
 
     async fn update_event(&self, event: SmsEvent) -> Option<SmsEvent> {

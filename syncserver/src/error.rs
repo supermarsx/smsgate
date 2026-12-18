@@ -22,6 +22,9 @@ pub enum AppError {
     #[allow(dead_code)]
     #[error("internal error: {0}")]
     Internal(String),
+    /// A required dependency is unavailable. The client can retry.
+    #[error("service unavailable: {0}")]
+    Unavailable(String),
 }
 
 #[derive(Serialize)]
@@ -35,6 +38,7 @@ impl IntoResponse for AppError {
         let (status, message) = match &self {
             AppError::Config(msg) => (StatusCode::BAD_REQUEST, msg.as_str()),
             AppError::Validation(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg.as_str()),
+            AppError::Unavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.as_str()),
             AppError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.as_str()),
         };
 
@@ -43,6 +47,7 @@ impl IntoResponse for AppError {
                 AppError::Config(_) => "config_error",
                 AppError::Validation(_) => "validation_error",
                 AppError::Internal(_) => "internal_error",
+                AppError::Unavailable(_) => "service_unavailable",
             },
             message,
         });

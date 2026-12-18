@@ -16,11 +16,20 @@ pub mod redis_store;
 /// Default ring buffer capacity for the in-memory hot store.
 const DEFAULT_CAPACITY: usize = 1_000;
 
+/// An event could not be stored in the configured hot store.
+#[derive(Debug)]
+pub struct HotStoreWriteError;
+
 /// Interface for storing and paging hot events plus dedup metadata.
 #[async_trait]
 pub trait HotStore: Send + Sync {
     /// Append an event into the hot store, trimming to retention window.
     async fn append_event(&self, event: SmsEvent);
+    /// The ingest path must observe storage failures before reporting acceptance.
+    async fn try_append_event(&self, event: SmsEvent) -> Result<(), HotStoreWriteError> {
+        self.append_event(event).await;
+        Ok(())
+    }
     /// Update an existing event by id, returning the updated record if present.
     async fn update_event(&self, event: SmsEvent) -> Option<SmsEvent>;
     /// Fetch an event by id from the hot store window.

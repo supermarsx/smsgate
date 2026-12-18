@@ -121,7 +121,11 @@ pub async fn ingest(
             continue;
         }
 
-        state.hot_store.append_event(event.clone()).await;
+        state
+            .hot_store
+            .try_append_event(event.clone())
+            .await
+            .map_err(|_| AppError::Unavailable("Event storage unavailable; retry the submission.".into()))?;
         state.hot_store.set_dedup_key(&dedup_key, dedup_ttl).await;
         let _ = state.event_tx.send(ServerMessage::EventNew {
             event: event.clone(),
