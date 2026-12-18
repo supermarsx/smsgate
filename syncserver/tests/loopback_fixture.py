@@ -113,7 +113,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--server-binary', required=True, type=Path,
                         help='local syncserver build to start on loopback')
+    parser.add_argument('--redis-local-port', type=int,
+                        help='port of a fresh disposable Redis fixture on 127.0.0.1')
     args = parser.parse_args()
+    if args.redis_local_port is not None and not 1024 <= args.redis_local_port <= 65535:
+        parser.error('--redis-local-port must be an unprivileged TCP port')
     server = args.server_binary.resolve(strict=True)
     if not server.is_file():
         parser.error('--server-binary must be a file')
@@ -125,6 +129,12 @@ def main():
         cfg=json.loads(CONFIG_TEMPLATE.read_text(encoding='utf-8'))
         secret=secrets.token_urlsafe(27)+'Aa9!'
         cfg['server'].update(host='127.0.0.1',port=port,ws_snapshot_limit=20)
+        if args.redis_local_port is not None:
+            redis_pw = os.environ.get('SMSGATE_TEST_REDIS_PASSWORD', '')
+            if len(redis_pw) != 48 or any(c not in '0123456789abcdef' for c in redis_pw):
+                parser.error('the Redis fixture needs its generated 48-character hex password')
+            cfg['hot_store'] = {'mode': 'redis', 'redis_url': f'redis://:{redis_pw}@127.0.0.1:{args.redis_local_port}/0'}
+            print('Synthetic fixture: disposable Redis backend on IPv4 localhost only.', flush=True)
         cfg['database'].update(path=str(d/'fixture-store.json'),enable_audit_log=False)
         cfg['auth'].update(password_pepper=secrets.token_hex(24),domain_shared_secret=None,
                            bootstrap_admin_username='fixture-operator',require_admin_totp=False)
