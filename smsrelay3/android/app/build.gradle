@@ -40,8 +40,8 @@ android {
         applicationId "com.smsrelay3"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode propString("release.versionCode", "1").toInteger()
+        versionName propString("release.versionName", "1.0")
         def configRes = propList("resConfigs")
         if (!configRes.isEmpty()) {
             resConfigs configRes

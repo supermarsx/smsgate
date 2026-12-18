@@ -5,7 +5,11 @@ on:
     branches: [main, master]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: smsgate-release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   NEXT_TELEMETRY_DISABLED: "1"
@@ -14,19 +18,18 @@ jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
+      tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Compute release tag (YY.N)
-        id: version
+      - id: meta
+        name: Reserve the next release number
+        shell: bash
         run: |
-          YEAR=$(date +%y)
-          COUNT=$(git tag -l "${YEAR}.*" | wc -l)
-          N=$((COUNT + 1))
-          TAG="${YEAR}.${N}"
-          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+          year=$(date -u +%y)
+          max=$(git tag -l "$year.*" | awk -F. 'NF==2 && $2 ~ /^[1-9][0-9]*$/ && $2>max {max=$2} END {print max+0}')
+          echo "tag=$year.$((max+1))" >> "$GITHUB_OUTPUT"
 
   syncserver-build:
     needs: version
@@ -34,57 +37,41 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            build: cargo build --release --target x86_64-unknown-linux-gnu
-          - os: ubuntu-latest
+            arch: x64
+          - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            build: |
-              sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
-              cargo build --release --target aarch64-unknown-linux-gnu
-          - os: macos-latest
+            arch: arm64
+          - os: macos-26-intel
             target: x86_64-apple-darwin
-            build: cargo build --release --target x86_64-apple-darwin
-          - os: macos-latest
+            arch: x64
+          - os: macos-26
             target: aarch64-apple-darwin
-            build: cargo build --release --target aarch64-apple-darwin
-          - os: windows-latest
+            arch: arm64
+          - os: windows-2025-vs2026
             target: x86_64-pc-windows-msvc
-            build: cargo build --release --target x86_64-pc-windows-msvc
-          - os: windows-latest
+            arch: x64
+          - os: windows-11-vs2026-arm
             target: aarch64-pc-windows-msvc
-            build: cargo build --release --target aarch64-pc-windows-msvc
+            arch: arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
-      - name: Add target
-        run: rustup target add ${{ matrix.target }}
-      - name: Build syncserver
+      - name: Build server and administration CLI
         working-directory: syncserver
-        run: ${{ matrix.build }}
-      - name: Package artifact
-        if: startsWith(matrix.os, 'windows') == false
-        run: |
-          mkdir -p artifact
-          cp syncserver/target/${{ matrix.target }}/release/syncserver artifact/
-          tar -czf syncserver-${{ matrix.target }}.tar.gz -C artifact syncserver
-      - name: Package artifact (windows)
-        if: startsWith(matrix.os, 'windows')
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path artifact | Out-Null
-          Copy-Item syncserver/target/${{ matrix.target }}/release/syncserver.exe artifact/
-          Compress-Archive -Path artifact/* -DestinationPath syncserver-${{ matrix.target }}.zip
+        run: cargo build --locked --release --target ${{ matrix.target }} --bin syncserver --bin syncctl
+      - name: Package native server tools
+        run: python scripts/package-release.py server ${{ matrix.target }}
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: syncserver-${{ matrix.target }}
-          path: |
-            syncserver-*.tar.gz
-            syncserver-*.zip
+          path: syncserver-${{ matrix.target }}.*
+          if-no-files-found: error
 
   smsgate2-build:
     needs: version
@@ -92,96 +79,132 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-          - os: ubuntu-latest
+            arch: x64
+          - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
+            arch: arm64
+          - os: macos-26-intel
             target: x86_64-apple-darwin
-          - os: macos-latest
+            arch: x64
+          - os: macos-26
             target: aarch64-apple-darwin
-          - os: windows-latest
+            arch: arm64
+          - os: windows-2025-vs2026
             target: x86_64-pc-windows-msvc
-          - os: windows-latest
+            arch: x64
+          - os: windows-11-vs2026-arm
             target: aarch64-pc-windows-msvc
+            arch: arm64
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
-    defaults:
-      run:
-        working-directory: smsgate2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - run: bun install --frozen-lockfile
-      - run: bun run build
-      - name: Package bundle (unix)
-        if: startsWith(matrix.os, 'windows') == false
+        with:
+          bun-version: "1.4.5"
+      - name: Build dashboard on the target architecture
+        working-directory: smsgate2
         shell: bash
         run: |
-          mkdir -p dist-bundle
-          cp -r .next dist-bundle/
-          cp package.json dist-bundle/
-          cp -r public dist-bundle/ || true
-          tar -czf smsgate2-${{ matrix.target }}.tar.gz -C dist-bundle .
-      - name: Package bundle (windows)
-        if: startsWith(matrix.os, 'windows')
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist-bundle | Out-Null
-          Copy-Item .next -Destination dist-bundle -Recurse
-          Copy-Item package.json -Destination dist-bundle
-          if (Test-Path public) { Copy-Item public -Destination dist-bundle -Recurse }
-          Compress-Archive -Path dist-bundle\\* -DestinationPath smsgate2-${{ matrix.target }}.zip
+          test "$(bun -p 'process.arch')" = "${{ matrix.arch }}"
+          bun install --frozen-lockfile
+          bun run build
+      - name: Package dashboard
+        run: python scripts/package-release.py web ${{ matrix.target }}
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smsgate2-${{ matrix.target }}
-          path: smsgate2/smsgate2-${{ matrix.target }}.*
+          path: smsgate2-${{ matrix.target }}.*
+          if-no-files-found: error
 
   smsrelay3-build:
     needs: version
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up JDK
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          distribution: "temurin"
+          distribution: temurin
           java-version: "27.0.1+100000004"
-          cache: "gradle"
-      - name: Make Gradle executable
-        run: chmod +x smsrelay3/android/gradlew
-      - name: Assemble release APK
-        working-directory: smsrelay3/android
-        run: ./gradlew :app:assembleRelease
-      - name: Upload APK
+          cache: gradle
+      - name: Build and verify Android releases
+        if: github.repository == 'supermarsx/smsgate' && github.ref_name == github.event.repository.default_branch
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: bash scripts/package-android-release.sh mobile-artifacts "${{ needs.version.outputs.tag }}" "${{ github.run_number }}" publish
+      - name: Rehearse Android packaging with a throwaway key
+        if: github.repository != 'supermarsx/smsgate' || github.ref_name != github.event.repository.default_branch
+        run: bash scripts/package-android-release.sh mobile-artifacts "${{ needs.version.outputs.tag }}" "${{ github.run_number }}" preview
+      - name: Upload Android packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smsrelay3-apk
-          path: smsrelay3/android/app/build/outputs/apk/release/app-release*.apk
+          name: smsrelay3-android
+          path: mobile-artifacts/
+          if-no-files-found: error
 
-  publish:
-    needs: [version, syncserver-build, smsgate2-build, smsrelay3-build]
+  validate:
+    needs: [syncserver-build, smsgate2-build, smsrelay3-build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Download artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artifacts
+          path: release-assets
           merge-multiple: true
-      - name: Gather release assets
+      - name: Verify the full release inventory and generate checksums
+        run: python3 scripts/package-release.py verify release-assets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-release
+          path: release-assets/
+          if-no-files-found: error
+
+  publish:
+    needs: [version, validate]
+    if: github.repository == 'supermarsx/smsgate' && github.ref_name == github.event.repository.default_branch
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-release
+          path: release-assets
+      - name: Verify download and check this release still owns its tag
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          mkdir -p release-assets
-          # Copy all files from all artifact subfolders
-          find artifacts -type f -exec cp {} release-assets/ \;
-          echo "All files in release-assets:" && ls -lh release-assets
-          echo "Files by type:" && find release-assets -type f | xargs -n1 file
-      - name: Create release
+          (cd release-assets && sha256sum --strict -c SHA256SUMS)
+          test -z "$(git ls-remote --tags origin "refs/tags/$TAG")"
+      - name: Create the draft and upload the verified files
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ needs.version.outputs.tag }}
-          name: Release ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          draft: true
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: release-assets/*
+      - name: Publish only when the remote draft contains the full set
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        shell: bash
+        run: |
+          gh release view "$TAG" --json isDraft,assets > release.json
+          python3 - <<'PY'
+          import json, pathlib
+          release = json.loads(pathlib.Path("release.json").read_text())
+          local = {p.name: p.stat().st_size for p in pathlib.Path("release-assets").iterdir() if p.is_file()}
+          remote = {a["name"]: a["size"] for a in release["assets"]}
+          if not release["isDraft"] or remote != local:
+              raise SystemExit("remote draft asset inventory did not match; leaving draft unpublished")
+          PY
+          gh release edit "$TAG" --draft=false
