@@ -277,10 +277,13 @@ export async function buildOAuthAuthorizeUrl(): Promise<string> {
   if (url.protocol !== "https:" || url.username || url.password || !result.state || !result.browserProof) {
     throw new Error("Invalid SSO transaction");
   }
-  window.sessionStorage.setItem(OIDC_TRANSACTION_KEY, JSON.stringify({
-    state: result.state,
-    browserProof: result.browserProof
-  }));
+  window.sessionStorage.setItem(
+    OIDC_TRANSACTION_KEY,
+    JSON.stringify({
+      state: result.state,
+      browserProof: result.browserProof
+    })
+  );
   return url.toString();
 }
 

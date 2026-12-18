@@ -22,8 +22,12 @@ class Socket {
   readyState = Socket.CONNECTING;
   onclose: null | (() => void) = null;
 
-  constructor(url: string) { Socket.targets.push(url); }
-  close() { this.onclose?.(); }
+  constructor(url: string) {
+    Socket.targets.push(url);
+  }
+  close() {
+    this.onclose?.();
+  }
 }
 
 afterEach(() => {
@@ -56,9 +60,12 @@ describe("browser WebSocket ticket admission", () => {
   it("does not open a stale WebSocket after cleanup cancels a late ticket response", async () => {
     vi.stubGlobal("WebSocket", Socket);
     let resolve!: (value: { ticket: string }) => void;
-    vi.mocked(http).mockImplementation(() => new Promise(accept => {
-      resolve = accept as typeof resolve;
-    }));
+    vi.mocked(http).mockImplementation(
+      () =>
+        new Promise((accept) => {
+          resolve = accept as typeof resolve;
+        })
+    );
     const ws = new WsClient(session);
     ws.connect();
     expect(http).toHaveBeenCalledTimes(1);

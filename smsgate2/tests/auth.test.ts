@@ -193,10 +193,12 @@ describe("oauth helpers", () => {
 
   it("uses the backend start response and keeps the private proof in the tab", async () => {
     mockFetch.mockResolvedValue({
-      ok: true, status: 200,
+      ok: true,
+      status: 200,
       json: async () => ({
         authorizationUrl: "https://id.example/authorize?code_challenge_method=S256",
-        state: "state-1", browserProof: "private-1"
+        state: "state-1",
+        browserProof: "private-1"
       }),
       text: async () => ""
     });
@@ -207,24 +209,35 @@ describe("oauth helpers", () => {
   });
 
   it("exchanges only the matching transaction once and keeps the session tab-local", async () => {
-    sessionStorage.setItem("smsgate2_oidc_transaction", JSON.stringify({state: "state-2", browserProof: "private-2"}));
+    sessionStorage.setItem(
+      "smsgate2_oidc_transaction",
+      JSON.stringify({ state: "state-2", browserProof: "private-2" })
+    );
     mockFetch.mockResolvedValue({
-      ok: true, status: 200,
-      json: async () => ({ session_token: "fixture-token", expires_at: new Date().toISOString(), user_id: "oidc:fixture", role: "manager" }),
+      ok: true,
+      status: 200,
+      json: async () => ({
+        session_token: "fixture-token",
+        expires_at: new Date().toISOString(),
+        user_id: "oidc:fixture",
+        role: "manager"
+      }),
       text: async () => ""
     });
     const res = await exchangeOAuthCode("code", "state-2");
     expect(res?.user.authMode).toBe("oauth");
     expect(res?.refreshToken).toBeUndefined();
     expect(JSON.parse(String(mockFetch.mock.lastCall?.[1]?.body))).toEqual({
-      code: "code", state: "state-2", browserProof: "private-2"
+      code: "code",
+      state: "state-2",
+      browserProof: "private-2"
     });
     expect(sessionStorage.getItem("smsgate2_oidc_transaction")).toBeNull();
     await expect(exchangeOAuthCode("code", "state-2")).rejects.toThrow(/transaction/i);
   });
 
   it("does not submit a callback for the wrong tab state", async () => {
-    sessionStorage.setItem("smsgate2_oidc_transaction", JSON.stringify({state: "expected", browserProof: "private"}));
+    sessionStorage.setItem("smsgate2_oidc_transaction", JSON.stringify({ state: "expected", browserProof: "private" }));
     await expect(exchangeOAuthCode("code", "unexpected")).rejects.toThrow(/state/i);
     expect(mockFetch).not.toHaveBeenCalled();
     expect(sessionStorage.getItem("smsgate2_oidc_transaction")).toBeNull();

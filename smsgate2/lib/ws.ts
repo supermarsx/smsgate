@@ -243,7 +243,8 @@ export class WsClient {
       this.wsErrors += 1;
       this.emit({
         connected: false,
-        lastError: status === 401 || status === 403 ? "Realtime sign-in is unavailable" : "Could not open realtime connection",
+        lastError:
+          status === 401 || status === 403 ? "Realtime sign-in is unavailable" : "Could not open realtime connection",
         wsErrors: this.wsErrors
       });
       this.log?.("ws_admission_error");

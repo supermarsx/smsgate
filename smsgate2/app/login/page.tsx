@@ -63,7 +63,6 @@ function LoginBody() {
       .catch(() => setSsoFailed(true));
   }, [code, oidcState, oidcError, setSession, router]);
 
-
   async function handleLogin(s: Session) {
     setSession(s);
     await saveSession(s, true);
