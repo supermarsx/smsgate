@@ -20,9 +20,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.min
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
-        override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = syncMutex.withLock { syncOnce() }
+
+    private suspend fun syncOnce(): Result {
             val config = ConfigStore.getConfig(applicationContext)
             val baseUrl = config.serverUrl.trim().trimEnd('/')
             if (baseUrl.isBlank()) {
@@ -40,6 +44,9 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
         val db = DatabaseProvider.get(applicationContext)
         val dao = db.outboundMessageDao()
         val policy = ConfigRepository(applicationContext).latestPolicy()
+        // Both WorkManager schedules run in this process and share syncMutex.
+        // Any persisted SENDING rows at this point have no active SyncWorker owner.
+        val reclaimed = dao.requeueInterrupted(OutboundMessageStatus.SENDING, OutboundMessageStatus.QUEUED, MAX_BATCH_READ)
         val pending = dao.loadByStatus(
             OutboundMessageStatus.QUEUED,
             min(policy.syncBatchMaxSize, MAX_BATCH_READ)
@@ -57,7 +64,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
         }
         if (due.isEmpty()) {
             LogStore.append("info", "sync", "Sync: no messages due (respecting backoff)")
-            return Result.success()
+            return if (reclaimed > 0) Result.retry() else Result.success()
         }
 
             if (due.size > 1 && tryBatchSend(baseUrl, config.apiPath, deviceId, deviceToken, due)) {
@@ -66,7 +73,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
                     dao.update(onSendSuccess(onSendStart(msg, now)))
                 }
                 LogStore.append("info", "sync", "Batch sent ${due.size} messages")
-            return Result.success()
+            return if (reclaimed == MAX_BATCH_READ) Result.retry() else Result.success()
         }
 
         var hadFailure = false
@@ -99,7 +106,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
             }
         }
 
-        return if (hadFailure) Result.retry() else Result.success()
+        return if (hadFailure || reclaimed == MAX_BATCH_READ) Result.retry() else Result.success()
     }
 
         private fun sendMessage(
@@ -160,6 +167,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
         }
 
     companion object {
+        private val syncMutex = Mutex()
         private const val DEDUP_WINDOW_MS = 5 * 60 * 1000
         private const val MAX_BATCH_READ = 50
         private val JSON_MEDIA = "application/json".toMediaType()

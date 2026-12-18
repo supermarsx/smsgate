@@ -21,6 +21,19 @@ interface OutboundMessageDao {
     @Query("SELECT * FROM outbound_messages WHERE status = :status ORDER BY createdAtMs ASC LIMIT :limit")
     suspend fun loadByStatus(status: String, limit: Int): List<OutboundMessage>
 
+    @Query(
+        """
+        UPDATE outbound_messages SET status = :queued
+        WHERE id IN (
+            SELECT id FROM outbound_messages
+            WHERE status = :sending
+            ORDER BY createdAtMs, id
+            LIMIT :limit
+        ) AND status = :sending
+        """
+    )
+    suspend fun requeueInterrupted(sending: String, queued: String, limit: Int): Int
+
     @Query("SELECT COUNT(*) FROM outbound_messages WHERE status = :status")
     suspend fun countByStatus(status: String): Int
 
