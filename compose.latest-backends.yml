@@ -1,0 +1,32 @@
+# Standalone opt-in backend stack. Do not layer this onto docker-compose.yml.
+# Set a NEW project name; never use -p/COMPOSE_PROJECT_NAME to select an old deployment.
+name: ${SMSGATE_NEW_PROJECT:?Set a unique new Compose project name}
+services:
+  db:
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    environment:
+      POSTGRES_USER: ${SMSGATE_NEW_POSTGRES_USER:?Set a new database role}
+      POSTGRES_PASSWORD: ${SMSGATE_NEW_POSTGRES_PASSWORD:?Set a new database password}
+      POSTGRES_DB: ${SMSGATE_NEW_POSTGRES_DB:?Set the database name}
+    volumes:
+      - pg19-fresh:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    volumes:
+      - redis8-fresh:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "PING"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+networks:
+  default:
+    internal: true
+volumes:
+  pg19-fresh:
+  redis8-fresh:
