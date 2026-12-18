@@ -1,6 +1,6 @@
 # PostgreSQL and Redis major-version upgrade gates
 
-The default `docker-compose.yml` is intentionally unchanged. **Do not just edit the image tags on an existing deployment.** The current file publishes local port mappings, uses sample settings, and does not explicitly name data volumes. This is a staged operator runbook, not a production deployment template.
+The default `docker-compose.yml` is intentionally unchanged. **Do not just edit the image tags on an existing deployment.** The current file publishes database ports to the host without an explicit loopback bind, uses sample settings, and does not explicitly name data volumes. This is a staged operator runbook, not a production deployment template.
 
 ## Version and layout
 
@@ -28,6 +28,8 @@ Docker Hub's reported multi-platform manifest index digests (pin these independe
 For a **fresh** installation, use a distinct project and empty named volumes; do not inherit an existing project's anonymous mounts. Keep both database services on the application's private network and use deployment-owned credentials, not the repository sample password.
 
 ## Scope of CI evidence
+
+[Hosted Linux x64 CI](https://github.com/supermarsx/smsgate/actions/runs/50375645899) passed both PostgreSQL targets with Redis 8.12.2. It checked the legacy mount refusal, restoration of the pre-cutover row and Redis data, new application writes and replay rejection, Redis restart with a fresh application connection, and recovery of the original volumes without the post-cutover row. The [earlier run](https://github.com/supermarsx/smsgate/actions/runs/50374586455) failed the first replay check after restarting Redis underneath the still-running application, despite direct checks finding the Redis data and dedup TTL still present. Do not treat hot Redis restart under active application clients as verified.
 
 [The isolated migration script](https://github.com/supermarsx/smsgate/blob/2c0c9e1b403edc4f26131cfad43cb07f4f553131/scripts/verify-container-migration.sh) runs only against isolated synthetic fixtures. It uses a single database with the stock test role and Redis RDB snapshots, not production credentials or data. It does not validate multi-database/global-role restores, third-party extensions, AOF/cluster upgrades, alternate architectures, concurrent live cutover, or replay reconciliation. Treat those as distinct production gates.
 
