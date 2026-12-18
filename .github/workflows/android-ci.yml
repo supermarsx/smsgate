@@ -29,7 +29,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "temurin"
-          java-version: "27.0.1.1"
+          java-version: "27.0.1+100000004"
           cache: "gradle"
       - name: Make Gradle executable
         run: chmod +x smsrelay3/android/gradlew
@@ -48,7 +48,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "temurin"
-          java-version: "27.0.1.1"
+          java-version: "27.0.1+100000004"
           cache: "gradle"
       - name: Make Gradle executable
         run: chmod +x smsrelay3/android/gradlew
@@ -67,7 +67,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "temurin"
-          java-version: "27.0.1.1"
+          java-version: "27.0.1+100000004"
           cache: "gradle"
       - name: Make Gradle executable
         run: chmod +x smsrelay3/android/gradlew
@@ -86,7 +86,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "temurin"
-          java-version: "27.0.1.1"
+          java-version: "27.0.1+100000004"
           cache: "gradle"
       - name: Make Gradle executable
         run: chmod +x smsrelay3/android/gradlew
@@ -106,7 +106,7 @@ jobs:
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: "temurin"
-          java-version: "27.0.1.1"
+          java-version: "27.0.1+100000004"
           cache: "gradle"
       - name: Make Gradle executable
         run: chmod +x smsrelay3/android/gradlew
