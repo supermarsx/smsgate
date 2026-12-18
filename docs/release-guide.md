@@ -17,7 +17,8 @@ Use [GitHub Releases](https://github.com/supermarsx/smsgate/releases) for publis
 | Android APKs | One signed universal APK plus separate signed APKs for ARMv7, ARM64, x86 and x86_64. | Use **either** the universal APK or the matching ABI APK on a compatible managed device. Verify the app-signing certificate before installation. |
 | Android App Bundle | One signed `.aab`. | Distribution input, not an APK or a direct sideload. Do not equate an Actions-built bundle with a listing or approval in any app store. |
 | Integrity | `SHA256SUMS` covering the exact release files. | Require each expected artifact before publishing. Verify the file's checksum before deployment; checksum verification does not substitute for verifying the Android signing certificate. |
-| iOS / desktop relay | Unsupported in the current repository. | No `.ipa` or standalone relay executable should be expected. |
+| iOS / iPadOS dashboard | Separate native operator preview, verified in CI. | Simulator app and unsigned ARM64 device archive only; not a signed `.ipa`, store release, or SMS relay. See [iOS and desktop relay](#ios-and-desktop-relay). |
+| Desktop relay | No native desktop SMS relay in the release set. | Desktop server archives and the browser dashboard do not capture device SMS. |
 
 ### Build and publication flow
 
@@ -35,6 +36,8 @@ flowchart TB
     Hash --> Publish["Publish one GitHub release"]
     Source -.-> Preview["Nonpublishing check<br/>disposable signing key and CI artifacts only"]
 ```
+
+The staged release workflow uses `scripts/package-release.py` to check the package inventory before publication and generate `SHA256SUMS`. The preview path is nonpublishing, and successful packaging does not establish a public release or a live deployment.
 
 A preview checks buildability and package shape. Its disposable signing key is not an update-compatible signing identity. No publish job should run from a preview branch. If a target is missing, investigate that job rather than installing from a partial set.
 
@@ -74,10 +77,12 @@ Use the repository's existing lockfiles and the toolchain selected by the checke
 (cd smsrelay3/android && ./gradlew :app:testDebugUnitTest :app:assembleDebug)
 ```
 
-For an authorized release build, [the Gradle configuration](../smsrelay3/android/app/build.gradle) supports release signing and ABI selection through build-time properties. Never commit keystores, passwords or generated signing files. Passing `assembleRelease` alone does not prove the output is signed. AGP 9 does not generate legacy density-split APKs; use the app bundle distribution path for density splits.
+For an authorized release build, [the Gradle configuration](../smsrelay3/android/app/build.gradle) supports release signing and ABI selection through build-time properties. Never commit keystores, passwords or generated signing files. The publishing path requires `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`, and the approved `ANDROID_SIGNING_CERT_SHA256`. Configure these in the authorized GitHub Actions release environment; do not put their values in logs or source control. The verified signer must match the configured certificate fingerprint. Passing `assembleRelease` alone does not prove the output is signed. AGP 9 does not generate legacy density-split APKs; use the app bundle distribution path for density splits.
 
 ## iOS and desktop relay
 
-There is no Xcode app target or native desktop SMS-relay target in this checkout. An iOS app would need its own product implementation, signing/provisioning and an authorized Apple distribution path such as [TestFlight](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases/). The iOS [Message Filter extension](https://developer.apple.com/documentation/identitylookup/sms-and-mms-message-filtering) is for classifying SMS/MMS from unknown senders; it does not provide general inbox access or Android-equivalent capture. Do not label an iOS viewer or a macOS server archive as an iPhone relay.
+The [iPhone and iPad preview run](https://github.com/supermarsx/smsgate/actions/runs/50375121287) verified the native dashboard’s API tests, install and launch on an iPhone simulator, and a simulator app artifact. The app signs in with a human account (with a TOTP step when required), reads and claims events over HTTPS, and does not request SMS permissions. The [ARM64 device archive job](https://github.com/supermarsx/smsgate/actions/runs/50376750757/job/155417636742) verified that an unsigned generic iOS device archive builds. It is not installable on a normal device as delivered. A signed IPA and public distribution have not been verified or published; production signing, provisioning and an authorized Apple distribution channel such as [TestFlight](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases/) remain separate steps.
+
+There is no iOS or desktop SMS relay in that preview. Apple's [Message Filter extension](https://developer.apple.com/documentation/identitylookup/sms-and-mms-message-filtering) is for classifying messages from unknown senders, not general inbox access. [TelephonyMessagingKit](https://developer.apple.com/documentation/telephonymessagingkit) has its own restrictions: it requires an eligible iPhone in the EU, the applicable entitlement and selection as the default carrier messaging app. It is not part of this dashboard or a portable Android-relay replacement.
 
 For Android distribution, consult the official [app-signing guide](https://developer.android.com/studio/publish/app-signing) and the project's [SMS permission notes](smsrelay3-permissions.md) before choosing an MDM or store channel.
