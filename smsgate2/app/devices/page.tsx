@@ -23,6 +23,7 @@ import { getTranslations, useLocale } from "../../lib/i18n";
 import { WsClient } from "../../lib/ws";
 import type { PresenceUpdate } from "../../lib/contracts";
 import { appConfig } from "../../lib/config";
+import { useClock } from "../../lib/use-clock";
 
 type PairingState = {
   state: "pending" | "waiting" | "completed" | "expired" | "error";
@@ -43,6 +44,7 @@ export default function DevicesPage() {
   const { config } = useConfig();
   const { addLog } = useStatus();
   const locale = useLocale();
+  const now = useClock();
   const t = useMemo(() => {
     const dict = getTranslations(locale);
     return (key: string, fallback: string) => dict[key] ?? fallback;
@@ -144,7 +146,7 @@ export default function DevicesPage() {
     const lastHeartbeat =
       live?.lastHeartbeatAt ?? d.lastHeartbeat ?? d.lastHeartbeatAt ?? d.last_heartbeat ?? d.lastSeen;
     const lastTs = lastHeartbeat ? Date.parse(lastHeartbeat) : undefined;
-    const age = lastTs ? Date.now() - lastTs : undefined;
+    const age = now && lastTs ? now - lastTs : undefined;
     const thresholds = (config?.data as any)?.presence ?? {};
     const maxStale = thresholds.maxStaleMs ?? 5 * 60 * 1000;
     const degradedStale = thresholds.degradedMs ?? 90 * 1000;

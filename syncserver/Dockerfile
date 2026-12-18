@@ -3,7 +3,7 @@
 ##
 # Builder image: compile syncserver in release mode
 ##
-FROM rust:1.92 AS builder
+FROM rust:1.100.1-bookworm AS builder
 
 WORKDIR /app
 
@@ -13,11 +13,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libs
 # Cache dependencies first.
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo .cargo
-RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --release && rm -rf src
+RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --release --locked && rm -rf src
 
 # Copy full source and rebuild.
 COPY . .
-RUN cargo build --release
+RUN cargo build --release --locked
 
 ##
 # Runtime image: slim Debian with non-root user.

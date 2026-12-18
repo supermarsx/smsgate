@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use axum::{
-    async_trait,
     extract::{FromRef, FromRequestParts},
     http::{request::Parts, StatusCode},
 };
@@ -53,7 +52,6 @@ impl UserAuth {
     }
 }
 
-#[async_trait]
 impl<S> FromRequestParts<S> for UserAuth
 where
     Arc<tokio::sync::RwLock<RbacStore>>: FromRef<S>,

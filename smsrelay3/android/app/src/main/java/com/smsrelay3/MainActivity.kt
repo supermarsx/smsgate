@@ -98,7 +98,7 @@ class MainActivity : AppCompatActivity() {
                 lastAppliedCount = count
                 val inset = (perTabWidth / 4).coerceAtLeast(0)
                 val indicatorHeight = resources.displayMetrics.density.times(3f).toInt().coerceAtLeast(2)
-                val indicatorColor = MaterialColors.getColor(tabs, com.google.android.material.R.attr.colorPrimary)
+                val indicatorColor = MaterialColors.getColor(tabs, androidx.appcompat.R.attr.colorPrimary)
                 val indicatorDrawable = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     setColor(indicatorColor)

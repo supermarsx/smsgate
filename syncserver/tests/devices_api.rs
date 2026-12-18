@@ -18,19 +18,19 @@ fn app_with_state(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/devices", get(devices::list_devices))
         .route(
-            "/api/v1/devices/:device_id/rename",
+            "/api/v1/devices/{device_id}/rename",
             post(devices::rename_device),
         )
         .route(
-            "/api/v1/devices/:device_id/disable",
+            "/api/v1/devices/{device_id}/disable",
             post(devices::disable_device),
         )
         .route(
-            "/api/v1/devices/:device_id/enable",
+            "/api/v1/devices/{device_id}/enable",
             post(devices::enable_device),
         )
         .route(
-            "/api/v1/devices/:device_id/diagnostics",
+            "/api/v1/devices/{device_id}/diagnostics",
             get(devices::diagnostics),
         )
         .route("/api/v1/ingest", post(ingest::ingest))

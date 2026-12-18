@@ -30,7 +30,7 @@ vi.mock("../lib/smtp-service", () => ({
 }));
 
 type FetchResponse = { ok: boolean; status: number; json: () => any; text: () => any };
-const mockFetch = vi.fn<[], Promise<FetchResponse>>();
+const mockFetch = vi.fn<() => Promise<FetchResponse>>();
 
 global.fetch = mockFetch as any;
 

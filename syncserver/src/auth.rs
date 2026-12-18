@@ -3,7 +3,6 @@
 //! controls; RBAC structs are defined for future enforcement.
 
 use axum::{
-    async_trait,
     extract::{FromRef, FromRequestParts},
     http::{request::Parts, StatusCode},
 };
@@ -258,7 +257,6 @@ impl FromRef<crate::state::AppState> for DeviceAuthStore {
 /// Extractor for device auth using `Authorization: Bearer <token>` and `x-device-id`.
 pub struct DeviceAuth(pub AuthContext);
 
-#[async_trait]
 impl<S> FromRequestParts<S> for DeviceAuth
 where
     DeviceAuthStore: FromRef<S>,

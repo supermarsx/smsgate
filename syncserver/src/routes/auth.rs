@@ -6,7 +6,7 @@ use lettre::{
     AsyncTransport, Message, Tokio1Executor,
 };
 use serde::Deserialize;
-use totp_rs::{Algorithm, Secret, TOTP};
+use totp_rs::{Algorithm, Builder, Secret};
 use tracing;
 
 use crate::{
@@ -413,21 +413,25 @@ fn enforce_totp(
 ) -> Result<(), AppError> {
     if cfg.auth.require_admin_totp && user.role.name == "admin" {
         if let Some(secret) = user.totp_secret.as_ref() {
-            let totp = TOTP::new(
-                Algorithm::SHA1,
-                6,
-                1,
-                30,
-                Secret::Encoded(secret.to_string())
-                    .to_bytes()
-                    .map_err(|_| AppError::Validation("invalid totp secret".into()))?,
-                Some("syncserver".into()),
-                user.username.clone(),
-            )
-            .map_err(|_| AppError::Validation("invalid totp".into()))?;
+            let secret = Secret::try_from_base32(secret)
+                .map_err(|_| AppError::Validation("invalid totp secret".into()))?;
+            let totp = Builder::new()
+                .with_algorithm(Algorithm::SHA1)
+                .with_digits(6)
+                .with_skew(1)
+                .with_step_duration(30)
+                .with_secret(secret)
+                .with_issuer(Some("syncserver"))
+                .with_account_name(user.username.clone())
+                .build()
+                .map_err(|_| AppError::Validation("invalid totp".into()))?;
             let code =
                 provided_code.ok_or_else(|| AppError::Validation("totp code required".into()))?;
-            if !totp.check_current(code).unwrap_or(false) {
+            let matched = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|now| totp.check(code, now.as_secs()));
+            if matched.is_none() {
                 return Err(AppError::Validation("invalid totp code".into()));
             }
         } else {

@@ -34,7 +34,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(pairing::create_session),
         )
         .route(
-            "/api/v1/pairing/session/:session_id",
+            "/api/v1/pairing/session/{session_id}",
             axum::routing::get(pairing::get_session),
         )
         .route(
@@ -65,47 +65,47 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/devices", get(devices::list_devices))
         .route(
-            "/api/v1/devices/:device_id/rename",
+            "/api/v1/devices/{device_id}/rename",
             axum::routing::post(devices::rename_device),
         )
         .route(
-            "/api/v1/devices/:device_id",
+            "/api/v1/devices/{device_id}",
             axum::routing::patch(devices::rename_device),
         )
         .route(
-            "/api/v1/devices/:device_id/disable",
+            "/api/v1/devices/{device_id}/disable",
             axum::routing::post(devices::disable_device),
         )
         .route(
-            "/api/v1/devices/:device_id/enable",
+            "/api/v1/devices/{device_id}/enable",
             axum::routing::post(devices::enable_device),
         )
         .route(
-            "/api/v1/devices/:device_id/rotate-token",
+            "/api/v1/devices/{device_id}/rotate-token",
             axum::routing::post(devices::rotate_token),
         )
         .route(
-            "/api/v1/devices/:device_id/diagnostics",
+            "/api/v1/devices/{device_id}/diagnostics",
             axum::routing::get(devices::diagnostics),
         )
         .route(
-            "/api/v1/events/:event_id/claim",
+            "/api/v1/events/{event_id}/claim",
             axum::routing::post(events::claim_event),
         )
         .route(
-            "/api/v1/events/:event_id/verify",
+            "/api/v1/events/{event_id}/verify",
             axum::routing::post(events::verify_event),
         )
         .route(
-            "/api/v1/events/:event_id/reject",
+            "/api/v1/events/{event_id}/reject",
             axum::routing::post(events::reject_event),
         )
         .route(
-            "/api/v1/events/:event_id/state",
+            "/api/v1/events/{event_id}/state",
             axum::routing::post(events::update_event_state),
         )
         .route(
-            "/api/v1/events/:event_id/state",
+            "/api/v1/events/{event_id}/state",
             axum::routing::delete(events::reset_event_state),
         )
         .route("/api/v1/ingest", axum::routing::post(ingest::ingest))
@@ -140,7 +140,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(contacts::toggle_contacts),
         )
         .route(
-            "/api/v1/contacts/conflicts/:id/resolve",
+            "/api/v1/contacts/conflicts/{id}/resolve",
             axum::routing::post(contacts::resolve_conflict),
         )
         .route(
@@ -153,15 +153,15 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(admin::create_user),
         )
         .route(
-            "/api/v1/admin/users/:user_id",
+            "/api/v1/admin/users/{user_id}",
             axum::routing::patch(admin::update_user).delete(admin::delete_user),
         )
         .route(
-            "/api/v1/admin/users/:user_id/unlock",
+            "/api/v1/admin/users/{user_id}/unlock",
             axum::routing::post(admin::unlock_user),
         )
         .route(
-            "/api/v1/admin/users/:user_id/force_logout",
+            "/api/v1/admin/users/{user_id}/force_logout",
             axum::routing::post(admin::force_logout),
         )
         .route(
@@ -169,19 +169,19 @@ pub fn router(state: AppState) -> Router {
             axum::routing::get(admin::list_numbers).post(admin::create_number),
         )
         .route(
-            "/api/v1/admin/numbers/:e164",
+            "/api/v1/admin/numbers/{e164}",
             axum::routing::patch(admin::update_number),
         )
         .route(
-            "/api/v1/admin/numbers/:e164/assign",
+            "/api/v1/admin/numbers/{e164}/assign",
             axum::routing::post(admin::assign_number),
         )
         .route(
-            "/api/v1/admin/numbers/:e164/unassign",
+            "/api/v1/admin/numbers/{e164}/unassign",
             axum::routing::post(admin::unassign_number),
         )
         .route(
-            "/api/v1/admin/numbers/:e164",
+            "/api/v1/admin/numbers/{e164}",
             axum::routing::delete(admin::delete_number),
         )
         .route("/api/v1/admin/roles", axum::routing::get(admin::list_roles))
@@ -197,29 +197,29 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/users", axum::routing::get(admin::list_users))
         .route("/api/v1/users", axum::routing::post(admin::create_user))
         .route(
-            "/api/v1/users/:user_id",
+            "/api/v1/users/{user_id}",
             axum::routing::patch(admin::update_user).delete(admin::delete_user),
         )
         .route(
-            "/api/v1/users/:user_id/unlock",
+            "/api/v1/users/{user_id}/unlock",
             axum::routing::post(admin::unlock_user),
         )
         .route(
-            "/api/v1/users/:user_id/force-logout",
+            "/api/v1/users/{user_id}/force-logout",
             axum::routing::post(admin::force_logout),
         )
         .route("/api/v1/numbers", axum::routing::get(admin::list_numbers))
         .route("/api/v1/numbers", axum::routing::post(admin::create_number))
         .route(
-            "/api/v1/numbers/:e164",
+            "/api/v1/numbers/{e164}",
             axum::routing::patch(admin::update_number).delete(admin::delete_number),
         )
         .route(
-            "/api/v1/numbers/:e164/assign",
+            "/api/v1/numbers/{e164}/assign",
             axum::routing::post(admin::assign_number),
         )
         .route(
-            "/api/v1/numbers/:e164/assign",
+            "/api/v1/numbers/{e164}/assign",
             axum::routing::delete(admin::unassign_number),
         )
         .route("/metrics", get(metrics::metrics_handler))

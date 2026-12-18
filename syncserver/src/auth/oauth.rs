@@ -42,12 +42,10 @@ pub fn validate_id_token(config: &AuthConfig, id_token: &str) -> Result<Principa
     let mut validation = Validation::new(Algorithm::HS256);
     validation.validate_exp = true;
     validation.validate_nbf = true;
-    let token_data = decode::<TokenClaims>(
-        id_token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )
-    .map_err(|err| AppError::Validation(format!("invalid id token: {err}")))?;
+    let decoding_key = DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|_| AppError::Validation("invalid OAuth HMAC secret configuration".into()))?;
+    let token_data = decode::<TokenClaims>(id_token, &decoding_key, &validation)
+        .map_err(|err| AppError::Validation(format!("invalid id token: {err}")))?;
     let claims = token_data.claims;
 
     if let Some(expected_iss) = &config.oauth_issuer {

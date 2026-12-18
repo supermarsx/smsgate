@@ -3,7 +3,6 @@
 use axum::extract::FromRef;
 use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
-use rand_core::{OsRng, RngCore};
 
 use crate::{auth::Principal, config::AuthConfig};
 
@@ -82,7 +81,7 @@ impl SessionStore {
 /// Generate a cryptographically random token.
 pub fn generate_token() -> String {
     let mut bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    getrandom::fill(&mut bytes).expect("system entropy unavailable");
     hex::encode(bytes)
 }
 
