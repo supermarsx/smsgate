@@ -1,0 +1,23 @@
+name: SMSGate database migration rehearsal
+on:
+  push:
+    branches: [diagnostics/smsgate-container-migration]
+permissions:
+  contents: read
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [18.7-alpine, 19.0-alpine]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: bash -n scripts/verify-container-migration.sh
+      - run: docker build syncserver -t smsgate-migration-fixture:ci
+      - env:
+          PG_TAG: ${{ matrix.postgres }}
+        run: bash scripts/verify-container-migration.sh "$PG_TAG"
