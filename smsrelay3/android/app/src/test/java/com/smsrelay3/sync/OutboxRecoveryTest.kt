@@ -25,14 +25,21 @@ class OutboxRecoveryTest {
         val interrupted = fixture("first", 10)
         val later = fixture("second", 20)
         val acked = fixture("already-acked", 0).copy(status = OutboundMessageStatus.ACKED)
-        fun open() = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+        suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
+            val database = Room.databaseBuilder(context, AppDatabase::class.java, name).build()
+            try {
+                block(database)
+            } finally {
+                database.close()
+            }
+        }
 
         try {
-            open().use { database ->
+            withDatabase { database ->
                 database.outboundMessageDao().insertAll(listOf(later, acked, interrupted))
             }
 
-            open().use { database ->
+            withDatabase { database ->
                 val dao = database.outboundMessageDao()
                 assertEquals(emptyList<OutboundMessage>(), dao.loadByStatus(OutboundMessageStatus.QUEUED, 10))
                 assertEquals(1, dao.requeueInterrupted(OutboundMessageStatus.SENDING, OutboundMessageStatus.QUEUED, 1))
@@ -43,12 +50,15 @@ class OutboxRecoveryTest {
                 dao.update(QueueStateMachine.onSendSuccess(recovered))
             }
 
-            open().use { database ->
+            withDatabase { database ->
                 val dao = database.outboundMessageDao()
                 assertEquals(1, dao.requeueInterrupted(OutboundMessageStatus.SENDING, OutboundMessageStatus.QUEUED, 1))
                 assertEquals(0, dao.requeueInterrupted(OutboundMessageStatus.SENDING, OutboundMessageStatus.QUEUED, 1))
                 assertEquals(listOf(later.copy(status = OutboundMessageStatus.QUEUED)), dao.loadByStatus(OutboundMessageStatus.QUEUED, 10))
-                assertEquals(listOf(acked, interrupted.copy(status = OutboundMessageStatus.ACKED)), dao.loadByStatus(OutboundMessageStatus.ACKED, 10))
+                assertEquals(
+                    listOf(acked, interrupted.copy(status = OutboundMessageStatus.ACKED)),
+                    dao.loadByStatus(OutboundMessageStatus.ACKED, 10)
+                )
             }
         } finally {
             context.deleteDatabase(name)
