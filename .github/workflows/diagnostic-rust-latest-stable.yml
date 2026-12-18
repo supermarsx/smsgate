@@ -1,0 +1,29 @@
+name: SMSGate latest stable Rust dependencies
+on:
+  push:
+    branches: [diagnostics/smsgate-rust-latest-stable]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: syncserver
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.100.1 update
+      - run: cargo +1.100.1 test --all-targets --locked
+      - run: cargo +1.100.1 clippy --all-targets --locked -- -D warnings
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: updated-cargo-lock
+          path: syncserver/Cargo.lock
+      - name: Expose generated patch for agent review
+        if: always()
+        run: git diff --binary -- Cargo.lock | gzip -n | base64 -w 120

@@ -3,7 +3,7 @@
 ##
 # Builder image: compile syncserver in release mode
 ##
-FROM rust:1.92 AS builder
+FROM rust:1.100.1-bookworm AS builder
 
 WORKDIR /app
 

@@ -3,7 +3,6 @@
 use std::net::SocketAddr;
 
 use axum::{
-    async_trait,
     extract::{ConnectInfo, FromRequestParts},
     http::request::Parts,
 };
@@ -19,7 +18,6 @@ pub struct RequestContext {
     pub correlation_id: Option<String>,
 }
 
-#[async_trait]
 impl<S> FromRequestParts<S> for RequestContext
 where
     S: Send + Sync,

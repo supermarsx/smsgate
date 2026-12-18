@@ -1,10 +1,12 @@
 //! Simple user store for local credentials and TOTP secrets.
 
-use argon2::{password_hash::SaltString, Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
+};
 use axum::extract::FromRef;
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
-use rand_core::OsRng;
 
 use crate::{
     auth::{permissions, Principal, Role},
@@ -151,13 +153,12 @@ impl UserStore {
     }
 
     fn hash_password(&self, password: &str) -> Result<String, AppError> {
-        let salt = SaltString::generate(&mut OsRng);
         let mut password_material = password.to_string();
         if let Some(pepper) = &self.pepper {
             password_material.push_str(pepper);
         }
         let hash = Argon2::default()
-            .hash_password(password_material.as_bytes(), &salt)
+            .hash_password(password_material.as_bytes())
             .map_err(|err| AppError::Internal(format!("hash error: {}", err)))?
             .to_string();
         Ok(hash)

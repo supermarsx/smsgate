@@ -207,7 +207,7 @@ async fn handle_client_message(
         },
         Message::Ping(_) => {
             // Respond with Pong to keep connection alive.
-            let _ = socket.send(Message::Pong(vec![])).await;
+            let _ = socket.send(Message::Pong(Default::default())).await;
         }
         Message::Close(_) => return Err(()),
         _ => {}
@@ -218,7 +218,7 @@ async fn handle_client_message(
 async fn send_json(socket: &mut WebSocket, msg: &ServerMessage) -> Result<(), ()> {
     match serde_json::to_string(msg) {
         Ok(payload) => {
-            if timeout(Duration::from_secs(5), socket.send(Message::Text(payload)))
+            if timeout(Duration::from_secs(5), socket.send(Message::Text(payload.into())))
                 .await
                 .is_err()
             {
