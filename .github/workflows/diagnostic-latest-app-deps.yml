@@ -1,0 +1,113 @@
+name: SMSGate stable dependency inventory
+on:
+  push:
+    branches: [diagnostics/smsgate-latest-app-deps]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: smsgate2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2
+      - name: Query all npm direct versions and attempt latest lock resolution
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs/promises'
+          const p = JSON.parse(await fs.readFile('package.json', 'utf8'))
+          for (const section of ['dependencies', 'devDependencies']) {
+            await Promise.all(Object.keys(p[section]).map(async name => {
+              const res = await fetch('https://registry.npmjs.org/' + encodeURIComponent(name) + '/latest')
+              if (!res.ok) throw new Error(name + ' registry status ' + res.status)
+              const meta = await res.json()
+              if (!/^\d+\.\d+\.\d+$/.test(meta.version)) throw new Error('latest dist-tag not stable: ' + name)
+              console.log(name, p[section][name], '->', meta.version, JSON.stringify(meta.peerDependencies ?? {}))
+              p[section][name] = '^' + meta.version
+            }))
+          }
+          await fs.writeFile('package.json', JSON.stringify(p, null, 2) + '\n')
+          JS
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Install and verify app packages
+        run: |
+          npm ci --no-audit --no-fund
+          bun run typecheck
+          bun run lint
+          bun run test
+          bun run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: sms-web-resolution
+          path: |
+            smsgate2/package.json
+            smsgate2/package-lock.json
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: syncserver
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Query Rust versions while checking valid updates for existing manifest
+        run: |
+          python3 - <<'PY'
+          import concurrent.futures, json, tomllib, urllib.request
+          p = tomllib.load(open('Cargo.toml','rb'))
+          def query(pair):
+              n, value = pair
+              req = urllib.request.Request('https://crates.io/api/v1/crates/'+n, headers={'User-Agent':'smsgate-dependency-check (GitHub Actions)'})
+              data = json.load(urllib.request.urlopen(req,timeout=25))
+              return n, value, data['crate']['max_stable_version']
+          for x in concurrent.futures.ThreadPoolExecutor(max_workers=4).map(query, {**p['dependencies'],**p['dev-dependencies']}.items()):
+              print(x, flush=True)
+          PY
+      - name: Update lock in current constraints and test
+        run: |
+          rustc --version
+          cargo update
+          cargo test --locked --all-targets
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: sms-rust-resolution
+          path: syncserver/Cargo.lock
+  android-inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Query Android project dependency versions
+        run: |
+          python3 - <<'PY'
+          import re, pathlib, urllib.request, xml.etree.ElementTree as ET, concurrent.futures
+          src='\n'.join(pathlib.Path(f).read_text() for f in ('smsrelay3/android/build.gradle','smsrelay3/android/app/build.gradle'))
+          deps=dict((g+':'+a,v) for g,a,v in re.findall(r'["\']([A-Za-z0-9._]+):([A-Za-z0-9._-]+):([\d.\w-]+)["\']',src))
+          deps['org.jetbrains.kotlin:kotlin-gradle-plugin']='2.1.0'
+          def query(item):
+              n,v=item
+              g,a=n.split(':')
+              suffix=g.replace('.','/')+'/'+a+'/maven-metadata.xml'
+              for root in ('https://dl.google.com/dl/android/maven2/', 'https://repo.maven.apache.org/maven2/'):
+                  try:
+                      x=ET.fromstring(urllib.request.urlopen(root+suffix, timeout=18).read())
+                      s=[z.text for z in x.findall('./versioning/versions/version') if re.fullmatch(r'\d+(?:\.\d+){1,3}',z.text or '')]
+                      if s: return n,v,max(s,key=lambda x:tuple(map(int,x.split('.'))))
+                  except Exception as e:
+                      issue=str(e)
+              return n,v,'UNRESOLVED: '+issue
+          for row in concurrent.futures.ThreadPoolExecutor(max_workers=8).map(query, deps.items()):
+              print(*row,sep=' | ',flush=True)
+          PY
