@@ -1,5 +1,25 @@
 # syncserver runbooks
 
+## What the Redis recovery fixture proves
+
+The [isolated recovery run](https://github.com/supermarsx/smsgate/actions/runs/50228179511/job/154911624005)
+uses generated plaintext markers and a disposable authenticated Redis 7.4 container bound to loopback.
+It checks that a WebSocket reconnect after a syncserver restart sees the existing claim and all
+12 concurrent arrivals. It then verifies that all 76 records have identical ordered contents
+after both an abrupt Redis process stop and a graceful Redis restart. This fixture uses
+append-only persistence with `appendfsync always` and reuses the same disposable storage volume.
+
+This does **not** validate the default Compose configuration, host or filesystem failure,
+volume replacement, backup restore, failover, or a physical phone. Its short localhost timing
+also does not establish a production latency target or the best persistence policy.
+
+Treat the checked-in Compose file as development-only. It exposes database and Redis ports
+and does not configure the persistence policy from this test. Before a real deployment, keep
+database and Redis listeners off public networks, use deployment-specific credentials,
+choose and document a persistence policy and retention window, and verify recovery with
+synthetic messages in an isolated environment. Never put real message contents or credentials
+into CI logs or diagnostic fixtures.
+
 ## Redis outage fallback and recovery
 - **Detect**: `/readyz` exposes `hot_store` = pending. WS clients also receive `Degraded` notice.
 - **Fallback behavior**: server auto-falls back to in-memory hot store; events continue to flow but paging history resets to in-memory retention.
