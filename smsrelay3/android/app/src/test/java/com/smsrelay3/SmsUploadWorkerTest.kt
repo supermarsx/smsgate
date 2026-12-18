@@ -15,7 +15,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class SmsUploadWorkerTest {
@@ -24,9 +25,18 @@ class SmsUploadWorkerTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val server = MockWebServer()
         val smsReceived = arrayListOf<JSONObject>()
+        val closed = CountDownLatch(1)
         server.enqueue(
             MockResponse().withWebSocketUpgrade(
                 object : WebSocketListener() {
+                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                        webSocket.close(code, reason)
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        closed.countDown()
+                    }
+
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         val json = JSONObject(text)
                         when (json.optString("type")) {
@@ -83,10 +93,7 @@ class SmsUploadWorkerTest {
         assertEquals("hello", payload.getString("message"))
         assertEquals(1700000000000L, payload.getLong("receivedAtEpochMs"))
         assertTrue(PendingMessageStore.list(context).isEmpty())
-        try {
-            server.shutdown()
-        } catch (_: IOException) {
-            // Ignore shutdown races in tests.
-        }
+        assertTrue("Loopback peer completed its WebSocket close", closed.await(10, TimeUnit.SECONDS))
+        server.shutdown()
     }
 }
