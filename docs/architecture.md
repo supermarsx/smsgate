@@ -1,6 +1,6 @@
 # SMSGate architecture
 
-SMSGate connects managed Android relay devices to a self-hosted server and an operator dashboard. The Android app captures inbound SMS on devices authorized for that purpose. The web dashboard does not capture SMS itself. The diagram describes component responsibilities, not a claim that every optional mode is production-ready.
+SMSGate connects managed Android relay devices to a self-hosted server and an operator dashboard. The Android app captures inbound SMS on devices authorized for that purpose. Neither the web dashboard nor the separately tested native iPhone/iPad dashboard preview captures SMS. The diagram describes component responsibilities, not a claim that every optional mode is production-ready.
 
 [Release and package guide](release-guide.md) · [API](api.md) · [Operations](runbooks-syncserver.md) · [Android permissions](smsrelay3-permissions.md)
 
@@ -43,6 +43,8 @@ flowchart LR
 | Database bootstrap | [`migrate`](../syncserver/src/bin/migrate.rs) | Initializes SQL storage through the server's persistence layer. It does not migrate a PostgreSQL engine between major versions. |
 | Dashboard | [`smsgate2`](../smsgate2/) | Next.js operator interface: event feed, devices, configuration, and administrative views. It is not a native desktop executable. |
 
+The [native iPhone/iPad preview](release-guide.md#ios-and-desktop-relay) is another operator client. It uses authenticated HTTPS for sign-in, listing and claiming events; the realtime browser path diagram above does not imply that iOS uses WebSocket fanout.
+
 ## Event and configuration paths
 
 ```mermaid
@@ -72,6 +74,6 @@ The event flow is retryable, not an exactly-once guarantee. Check the [API refer
 
 - **Separate device and human identity.** Provision managed devices individually. Use a scoped user session for the browser or `syncctl`. A staged identity provider integration is not a reason to enable it on an unverified deployment.
 - **Terminate TLS at the public edge.** Use HTTPS/WSS for the dashboard, relay and admin connections. Keep PostgreSQL and Redis on a private network. The development Compose ports and credentials are not production defaults.
-- **Verify actual storage.** Check [readiness and recovery](runbooks-syncserver.md) and verify that the expected persistence and hot store are in use. A healthy process or accepted synthetic event alone does not establish durable storage.
+- **Verify actual storage.** Check [readiness and recovery](runbooks-syncserver.md) and verify that the expected persistence and hot store are in use. A healthy process or accepted synthetic event alone does not establish durable storage. The [opt-in PostgreSQL 19 / Redis 8 candidate](https://github.com/supermarsx/smsgate/tree/4e15b660) pins the container images separately from the baseline Compose file. Follow its deployment instructions only in a compatible test environment; it is not an in-place database upgrade or proof of a production deployment. Check the [service validation run](https://github.com/supermarsx/smsgate/actions/runs/50375645899) and [follow-up validation run](https://github.com/supermarsx/smsgate/actions/runs/50376855855) for exact results.
 - **Treat messages and tokens as sensitive.** Restrict data access, limit retention, avoid logging credentials or message contents, and use synthetic data for smoke tests. If an installed version places session data in a WebSocket URL, configure the proxy and logging pipeline not to retain that query string.
-- **Check what can ship.** Android is the only implemented relay platform. There is no iOS target or desktop relay executable in this repository. See the [release guide](release-guide.md#ios-and-desktop-relay) for the distinction.
+- **Check what can ship.** Android is the only implemented relay platform. The iOS preview is an operator dashboard, not a relay. There is no native desktop relay executable in the release set. See the [release guide](release-guide.md#ios-and-desktop-relay) for the distinction.
