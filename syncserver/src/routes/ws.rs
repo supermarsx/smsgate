@@ -74,8 +74,19 @@ struct ReadLease<'a> {
 
 impl ReadLease<'_> {
     fn check(&self) -> Result<(), ()> {
+        self.auth().map(|_| ())
+    }
+
+    fn auth(&self) -> Result<AuthContext, ()> {
         let auth = authenticate_user(self.sessions, self.token).ok_or(())?;
-        require_events_read(&auth).map_err(|_| ())
+        require_events_read(&auth).map_err(|_| ())?;
+        Ok(auth)
+    }
+
+    fn allows_message(&self, msg: &ServerMessage) -> Result<bool, ()> {
+        let auth = self.auth()?;
+        Ok(!matches!(msg, ServerMessage::ContactUpdate(_))
+            || auth.has_permission(crate::auth::permissions::CONTACTS_READ))
     }
 }
 
@@ -297,7 +308,9 @@ async fn send_json(
     msg: &ServerMessage,
     lease: &ReadLease<'_>,
 ) -> Result<(), ()> {
-    lease.check()?;
+    if !lease.allows_message(msg)? {
+        return Ok(());
+    }
     match serde_json::to_string(msg) {
         Ok(payload) => {
             match timeout(
@@ -427,6 +440,35 @@ mod tests {
         auth::{permissions, Principal, Role},
         config::AppConfig,
     };
+
+    #[test]
+    fn contact_messages_require_contacts_read() {
+        let sessions = SessionStore::new(&AppConfig::default().auth);
+        let message = ServerMessage::ContactUpdate(crate::ws_types::ContactUpdate {
+            number: "+15550100000".into(),
+            contact_name: "Synthetic Contact".into(),
+            updated_at: chrono::Utc::now(),
+        });
+        for granted in [false, true] {
+            let mut permissions = vec![permissions::EVENTS_READ.into()];
+            if granted {
+                permissions.push(permissions::CONTACTS_READ.into());
+            }
+            let session = sessions.create_session(Principal::User {
+                id: format!("fixture-contacts-{granted}"),
+                role: Role {
+                    name: "fixture".into(),
+                    precedence: 1,
+                    permissions,
+                },
+            });
+            let lease = ReadLease {
+                sessions: &sessions,
+                token: &session.token,
+            };
+            assert_eq!(lease.allows_message(&message), Ok(granted));
+        }
+    }
 
     #[tokio::test]
     async fn read_lease_fails_after_revocation_or_expiration() {
