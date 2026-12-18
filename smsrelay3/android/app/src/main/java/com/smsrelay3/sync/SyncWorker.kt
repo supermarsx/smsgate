@@ -19,7 +19,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.min
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -47,10 +46,8 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
         // Both WorkManager schedules run in this process and share syncMutex.
         // Any persisted SENDING rows at this point have no active SyncWorker owner.
         val reclaimed = dao.requeueInterrupted(OutboundMessageStatus.SENDING, OutboundMessageStatus.QUEUED, MAX_BATCH_READ)
-        val pending = dao.loadByStatus(
-            OutboundMessageStatus.QUEUED,
-            min(policy.syncBatchMaxSize, MAX_BATCH_READ)
-        )
+        val batchLimit = policy.syncBatchMaxSize.coerceIn(1, MAX_BATCH_READ)
+        val pending = dao.loadByStatus(OutboundMessageStatus.QUEUED, batchLimit)
         if (pending.isEmpty()) return Result.success()
         val now = System.currentTimeMillis()
         val due = pending.filter { message ->
@@ -62,9 +59,10 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
             )
             (now - lastAttempt) >= waitMs
         }
+        val shouldContinue = due.size < pending.size || pending.size == batchLimit || reclaimed == MAX_BATCH_READ
         if (due.isEmpty()) {
             LogStore.append("info", "sync", "Sync: no messages due (respecting backoff)")
-            return if (reclaimed > 0) Result.retry() else Result.success()
+            return Result.retry()
         }
 
             if (due.size > 1 && tryBatchSend(baseUrl, config.apiPath, deviceId, deviceToken, due)) {
@@ -73,7 +71,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
                     dao.update(onSendSuccess(onSendStart(msg, now)))
                 }
                 LogStore.append("info", "sync", "Batch sent ${due.size} messages")
-            return if (reclaimed == MAX_BATCH_READ) Result.retry() else Result.success()
+            return if (shouldContinue) Result.retry() else Result.success()
         }
 
         var hadFailure = false
@@ -106,7 +104,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorke
             }
         }
 
-        return if (hadFailure || reclaimed == MAX_BATCH_READ) Result.retry() else Result.success()
+        return if (hadFailure || shouldContinue) Result.retry() else Result.success()
     }
 
         private fun sendMessage(
