@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>iOS operator preview · SMSGate</title><link rel="stylesheet" href="style.css"><script defer src="search.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a><header><a href="index.html">SMSGate · Field guide</a></header><main><aside><label for="search">Search the guide</label><input id="search" type="search" autocomplete="off"><p role="status" id="status"></p><ul id="results"></ul><nav aria-label="Guide pages"><a href="index.html">SMSGate field guide</a><a href="architecture.html">Architecture</a><a href="downloads.html">Downloads and platforms</a><a href="ios.html" aria-current="page">iOS operator preview</a><a href="support.html">Troubleshooting</a></nav></aside><article id="content"><h1 id="ios-operator-preview">iOS operator preview</h1>
+<p>The iPhone and iPad project is an operator dashboard. It is not an
+SMS inbox or device relay.</p>
+<h2 id="simulator-vs-device">Simulator vs. device</h2>
+<p>Simulator CI tests with synthetic data. A simulator-only app ZIP
+cannot be installed on a physical iPhone. A successful unsigned arm64
+build checks compilation, not signing, installation or production
+connectivity.</p>
+<h2 id="registered-device-testing">Registered-device testing</h2>
+<p>A device build needs an appropriately signed <strong>IPA</strong> and
+a provisioning profile covering the registered device. If a release does
+not provide that build, a simulator ZIP is not a substitute. Never post
+signing keys, provisioning profiles or device identifiers in an
+issue.</p>
+<footer><a href="https://github.com/supermarsx/smsgate">Project repository</a></footer></article></main></body></html>

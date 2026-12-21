@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Architecture · SMSGate</title><link rel="stylesheet" href="style.css"><script defer src="search.js"></script></head>
+<body><a class="skip" href="#content">Skip to content</a><header><a href="index.html">SMSGate · Field guide</a></header><main><aside><label for="search">Search the guide</label><input id="search" type="search" autocomplete="off"><p role="status" id="status"></p><ul id="results"></ul><nav aria-label="Guide pages"><a href="index.html">SMSGate field guide</a><a href="architecture.html" aria-current="page">Architecture</a><a href="downloads.html">Downloads and platforms</a><a href="ios.html">iOS operator preview</a><a href="support.html">Troubleshooting</a></nav></aside><article id="content"><h1 id="architecture">Architecture</h1>
+<h2 id="how-the-parts-fit">How the parts fit</h2>
+<figure aria-label="Android companion connects to Syncserver; web and iOS dashboards connect to Syncserver"><div class="diagram"><span>Android companion</span><strong aria-hidden="true">→</strong><span>Syncserver</span><strong aria-hidden="true">→</strong><span>Web dashboard<br>iOS operator preview</span></div><figcaption>One service, three types of client.</figcaption></figure>
+<p><strong>Reading the diagram:</strong> syncserver is the shared
+service. The Android companion and operator clients are distinct
+applications; the web dashboard does not replace the server.</p>
+<h2 id="web-dashboard">Web dashboard</h2>
+<p><strong>smsgate2</strong> is the Next.js web application. Its
+interface includes operator views and administrative settings.
+Availability depends on your account's permissions.</p>
+<h2 id="server-and-command-line-tools">Server and command-line
+tools</h2>
+<p><strong>syncserver</strong> is the native Rust service;
+<strong>syncctl</strong> is the accompanying administration CLI. The web
+bundle is not a standalone server executable.</p>
+<h2 id="mobile-applications">Mobile applications</h2>
+<p><strong>smsrelay3</strong> is the Android app. The <a
+href="ios.html">iOS operator dashboard</a> has a different role and
+distribution path.</p>
+<footer><a href="https://github.com/supermarsx/smsgate">Project repository</a></footer></article></main></body></html>
