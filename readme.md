@@ -1,9 +1,9 @@
 # smsgate2 / syncserver / smsrelay3
 
-[![smsgate2 CI](https://github.com/supermarsx/smsgate/actions/workflows/ci.yml/badge.svg?style=flat-square)](https://github.com/supermarsx/smsgate/actions/workflows/ci.yml)
-[![syncserver CI](https://github.com/supermarsx/smsgate/actions/workflows/ci-syncserver.yml/badge.svg?style=flat-square)](https://github.com/supermarsx/smsgate/actions/workflows/ci-syncserver.yml)
-[![smsrelay3 CI](https://github.com/supermarsx/smsgate/actions/workflows/android-ci.yml/badge.svg?style=flat-square)](https://github.com/supermarsx/smsgate/actions/workflows/android-ci.yml)
-[![Release Stack](https://github.com/supermarsx/smsgate/actions/workflows/release.yml/badge.svg?style=flat-square)](https://github.com/supermarsx/smsgate/actions/workflows/release.yml)
+[![smsgate2 CI](https://img.shields.io/github/actions/workflow/status/supermarsx/smsgate/ci.yml?branch=master&style=flat-square)](https://github.com/supermarsx/smsgate/actions/workflows/ci.yml)
+[![syncserver CI](https://img.shields.io/github/actions/workflow/status/supermarsx/smsgate/ci-syncserver.yml?branch=master&style=flat-square)](https://github.com/supermarsx/smsgate/actions/workflows/ci-syncserver.yml)
+[![smsrelay3 CI](https://img.shields.io/github/actions/workflow/status/supermarsx/smsgate/android-ci.yml?branch=master&style=flat-square)](https://github.com/supermarsx/smsgate/actions/workflows/android-ci.yml)
+[![Release Stack](https://img.shields.io/github/actions/workflow/status/supermarsx/smsgate/release.yml?branch=master&style=flat-square)](https://github.com/supermarsx/smsgate/actions/workflows/release.yml)
 [![GitHub stars](https://img.shields.io/github/stars/supermarsx/smsgate?style=flat-square)](https://github.com/supermarsx/smsgate/stargazers)
 [![GitHub forks](https://img.shields.io/github/forks/supermarsx/smsgate?style=flat-square)](https://github.com/supermarsx/smsgate/network/members)
 [![GitHub watchers](https://img.shields.io/github/watchers/supermarsx/smsgate?style=flat-square)](https://github.com/supermarsx/smsgate/watchers)
@@ -15,6 +15,8 @@ This monorepo contains the **new three-part stack** for realtime SMS verificatio
 - **smsrelay3** (Android/Kotlin): captures SMS, keeps a durable queue, heartbeats presence/RTT, uploads SIM/contacts, and pulls config from syncserver.
 - **syncserver** (Rust/Axum): core realtime service. Handles pairing, device auth, ingest, presence, WS fanout, admin REST, config plane, audit/login logs, and persistence.
 - **smsgate2** (Next.js 16): web dashboard + admin console. Uses WS-first realtime feed plus REST for admin tables and config editing.
+
+[![Documentation](https://img.shields.io/badge/docs-Graphite%20Glass-43b6ad?style=flat-square)](https://supermarsx.github.io/smsgate/)
 
 Start with the [architecture map](docs/architecture.md) and the [release and package guide](docs/release-guide.md). Detailed specs live under `docs/spec-*.md`.
 

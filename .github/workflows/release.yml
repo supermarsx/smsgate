@@ -1,8 +1,6 @@
 name: Release Stack
 
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
 
 permissions:
@@ -17,7 +15,7 @@ env:
 
 jobs:
   version:
-    if: github.repository == 'supermarsx/smsgate' && github.ref_name == github.event.repository.default_branch && vars.SMSGATE_SIGNED_RELEASES_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'supermarsx/smsgate' && github.ref_name == github.event.repository.default_branch && vars.SMSGATE_SIGNED_RELEASES_ENABLED == 'true'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
@@ -184,7 +182,7 @@ jobs:
 
   publish:
     needs: [version, validate]
-    if: github.repository == 'supermarsx/smsgate' && github.ref_name == github.event.repository.default_branch && vars.SMSGATE_SIGNED_RELEASES_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'supermarsx/smsgate' && github.ref_name == github.event.repository.default_branch && vars.SMSGATE_SIGNED_RELEASES_ENABLED == 'true'
     permissions:
       contents: write
     runs-on: ubuntu-latest
