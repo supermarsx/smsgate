@@ -25,6 +25,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/healthz", get(health::health))
         .route("/api/v1/readyz", get(health::ready))
         .route("/api/v1/events", get(events::list_events))
+        .route("/api/v1/event-summaries", get(events::list_summaries))
         .route(
             "/api/v1/config",
             get(config::get_config).patch(config::patch_config),

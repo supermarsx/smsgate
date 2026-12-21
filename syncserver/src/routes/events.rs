@@ -31,6 +31,39 @@ pub struct ListEventsQuery {
     pub limit: Option<usize>,
 }
 
+/// Minimal operator view. An explicit allowlist keeps future SmsEvent fields off the wire.
+#[derive(serde::Serialize)]
+struct EventSummary {
+    id: String,
+    state: EventState,
+    server_received_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// GET /api/v1/event-summaries; requires exactly the same access as the event feed.
+pub async fn list_summaries(
+    UserAuth(user): UserAuth,
+    State(state): State<AppState>,
+    Query(query): Query<ListEventsQuery>,
+) -> Result<impl IntoResponse, StatusCode> {
+    require_events_read(&user)?;
+    let cap = state.config.read().await.config.server.ws_snapshot_limit as usize;
+    let limit = query.limit.unwrap_or(cap).min(cap);
+    let events = if let Some(anchor) = query.before {
+        state.hot_store.page_before(&anchor, limit).await
+    } else {
+        state.hot_store.latest(limit).await
+    };
+    let events: Vec<_> = events
+        .into_iter()
+        .map(|event| EventSummary {
+            id: event.id,
+            state: event.state,
+            server_received_at: event.server_received_at,
+        })
+        .collect();
+    Ok(Json(serde_json::json!({ "events": events })))
+}
+
 /// GET /api/v1/events
 pub async fn list_events(
     UserAuth(user): UserAuth,

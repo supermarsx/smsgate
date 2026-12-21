@@ -18,7 +18,6 @@ struct GateSession: Codable, Equatable, Sendable {
 
 struct GateEvent: Decodable, Equatable, Identifiable, Sendable {
     let id: String
-    let sender: String
     let state: String
     let serverReceivedAt: String
 }
@@ -103,7 +102,7 @@ struct DashboardAPI: Sendable {
     }
 
     func list(token: String) async throws -> [GateEvent] {
-        let bytes = try await request("events", token: token, query: [URLQueryItem(name: "limit", value: "30")])
+        let bytes = try await request("event-summaries", token: token, query: [URLQueryItem(name: "limit", value: "30")])
         return try decode(Feed.self, from: bytes).events
     }
 

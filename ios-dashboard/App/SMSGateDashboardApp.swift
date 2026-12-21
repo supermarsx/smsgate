@@ -182,7 +182,7 @@ struct SMSGateDashboardApp: App {
                             if model.events.isEmpty { Text("No events available.").foregroundStyle(.secondary) }
                             ForEach(model.events) { event in
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(event.sender).font(.headline)
+                                    Text("Event").font(.headline)
                                     Text(event.serverReceivedAt).font(.footnote).foregroundStyle(.secondary)
                                     Text(event.state.capitalized).font(.subheadline)
                                     if event.state == "new" {

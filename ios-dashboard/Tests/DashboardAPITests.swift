@@ -47,9 +47,9 @@ final class DashboardAPITests: XCTestCase {
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-session")
             XCTAssertFalse(request.url!.absoluteString.contains("synthetic-session"))
             switch (request.httpMethod, request.url!.path) {
-            case ("GET", "/api/v1/events"):
+            case ("GET", "/api/v1/event-summaries"):
                 XCTAssertEqual(request.url?.query, "limit=30")
-                return (200, #"{"events":[{"id":"one","sender":"Synthetic sender","state":"new","server_received_at":"2026-01-01T10:00:00Z","content":"ignored"}]}"#)
+                return (200, #"{"events":[{"id":"one","state":"new","server_received_at":"2026-01-01T10:00:00Z"}]}"#)
             case ("POST", "/api/v1/events/one/claim"):
                 return (200, #"{"id":"one","state":"claimed"}"#)
             default:
@@ -58,12 +58,23 @@ final class DashboardAPITests: XCTestCase {
         }
         let client = try api()
         let feed = try await client.list(token: "synthetic-session")
-        XCTAssertEqual(feed.map(\.sender), ["Synthetic sender"])
+        XCTAssertEqual(feed.map(\.id), ["one"])
         try await client.claim(feed[0].id, token: "synthetic-session")
         do {
             try await client.claim("../forbidden", token: "synthetic-session")
             XCTFail("Expected path rejection")
         } catch { XCTAssertEqual(error as? GateError, .invalidEvent) }
+    }
+
+    func testOlderServerDoesNotFallBackToFullEventFeed() async throws {
+        Fixture.handler = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/event-summaries")
+            return (404, "{}")
+        }
+        do {
+            _ = try await api().list(token: "synthetic-session")
+            XCTFail("Expected failure for older server")
+        } catch { XCTAssertEqual(error as? GateError, .unavailable) }
     }
 
     func testLoginBodyAndOptionalTOTP() async throws {

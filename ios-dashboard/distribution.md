@@ -4,7 +4,7 @@ The native dashboard is an operator client, not the Android SMS relay. The
 iPhone simulator preview tests local sign-in and event operations against
 synthetic fixtures; it does not prove a production login or iPad runtime.
 Use only a trusted HTTPS server running the hardened bearer and event
-authorization code.
+authorization code and the event-summary endpoint. The app receives only event ID, state, and receipt time. Older servers are not supported: the client never falls back to the full event feed.
 
 ## What CI checks
 
