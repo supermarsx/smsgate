@@ -2,6 +2,9 @@ name: iOS dashboard build verification
 on:
   pull_request:
     paths: ["ios-dashboard/**", ".github/workflows/ios-dashboard-preview.yml"]
+  push:
+    branches: [master]
+    paths: ["ios-dashboard/**", ".github/workflows/ios-dashboard-preview.yml"]
   workflow_dispatch:
   workflow_call:
 permissions:
